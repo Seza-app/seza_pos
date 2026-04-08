@@ -1,0 +1,8 @@
+{
+  "scripts": {
+    "receipts:api": "node backend/receipts-api/electronic_receipts_api.js"
+  },
+  "dependencies": {
+    "google-auth-library": "^10.5.0"
+  }
+}

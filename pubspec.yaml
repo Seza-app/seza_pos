@@ -1,0 +1,75 @@
+name: seza_pos
+description: "A new Flutter project."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.8.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+  mobile_scanner: ^7.1.4
+  crypto: ^3.0.3
+  # Core
+  http: ^1.2.2
+  shared_preferences: ^2.2.2
+  url_launcher: ^6.3.2
+  webview_flutter: ^4.8.0
+
+  # UX / Feedback
+  audioplayers: ^6.1.0
+  vibration: ^3.1.4
+
+  # Security
+  flutter_secure_storage: ^10.0.0
+  # UI
+  cupertino_icons: ^1.0.8
+  font_awesome_flutter: ^10.7.0
+
+  # Receipts / Sharing
+  pdf: ^3.11.0
+  printing: ^5.13.0
+  share_plus: ^12.0.1
+
+  # POS / Thermal printing
+  esc_pos_utils_plus: ^2.0.4
+  sunmi_printer_plus: ^2.1.3 # Corrected package for integrated printer
+  blue_thermal_printer:
+    path: third_party/blue_thermal_printer
+  permission_handler: ^11.3.1
+  geolocator: ^13.0.2
+  mek_stripe_terminal: ^4.6.3
+  qr_flutter: ^4.1.0
+  image_picker: ^1.1.2
+  speech_to_text: ^7.3.0
+  google_mlkit_text_recognition: ^0.15.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.13.1
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/seza_app.png
+    - assets/seza_logo.png
+    - assets/launcher.jpg
+    - assets/moncash.png
+    - assets/natcom.png
+    - assets/topup.jpeg
+    - assets/ai.JPG
+    - assets/esim.png
+    - assets/sogebank.jpg
+    - assets/unibank.jpeg
+    - assets/3f2aaef6-e72a-486f-9bbe-e85a91286914_Authorized-Agent_M_Image.jpg
+    - assets/sounds/scan_click.wav
+
+flutter_launcher_icons:
+  android: "launcher_icon"
+  ios: true
+  image_path: "assets/launcher.jpg"

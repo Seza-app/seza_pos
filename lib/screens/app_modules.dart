@@ -1,0 +1,51 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
+import 'package:mek_stripe_terminal/mek_stripe_terminal.dart'
+    as stripe_terminal;
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:speech_to_text/speech_recognition_error.dart';
+import 'package:speech_to_text/speech_recognition_result.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:vibration/vibration.dart';
+import 'package:pdf/pdf.dart' as pdf;
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:seza_pos/seza_ai/ai_language.dart';
+import 'package:seza_pos/seza_ai/merchant_assistant_api.dart';
+import 'package:seza_pos/seza_ai/merchant_ai_service.dart';
+import 'package:seza_pos/seza_ai/merchant_chat.dart';
+import 'package:seza_pos/seza_ai/merchant_summary.dart';
+import 'package:seza_pos/seza_ai/service_ai_assistant.dart';
+import 'package:seza_pos/screens/receipt.dart';
+
+part 'app_modules_lock.dart';
+part 'app_modules_feedback.dart';
+part 'app_modules_receipt_service.dart';
+part 'app_modules_service_ai.dart';
+part 'app_modules_service_assistant.dart';
+part 'app_modules_tracking.dart';
+part 'app_modules_service_menu.dart';
+part 'app_modules_examify.dart';
+part 'app_modules_sezapay.dart';
+part 'app_modules_carnet_plus.dart';
+part 'app_modules_moncash.dart';
+part 'app_modules_esim.dart';
+part 'app_modules_boutik_pos.dart';
+part 'app_modules_reseller_pos.dart';
+part 'app_modules_transfer_profile.dart';
