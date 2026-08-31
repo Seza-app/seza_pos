@@ -48,8 +48,13 @@ class _SezaServiceAssistantScreenState
   bool _isListening = false;
   bool _speechReady = false;
   bool _speechInitializing = false;
+  bool _nfcAvailable = false;
+  bool _nfcChecking = false;
+  bool _nfcScanning = false;
   bool _seeded = false;
   String _transcript = '';
+  String _nfcStatus = 'Tap "Check NFC" to begin.';
+  String _nfcLastTag = '';
   String? _speechLocaleId;
   double _soundLevel = 0.0;
   String? _previousResponseId;
@@ -78,10 +83,145 @@ class _SezaServiceAssistantScreenState
   @override
   void dispose() {
     unawaited(_speech.cancel());
+    if (_nfcScanning) {
+      unawaited(NfcManager.instance.stopSession());
+    }
     _controller.dispose();
     _scrollController.dispose();
     _api.dispose();
     super.dispose();
+  }
+
+  Future<void> _checkNfcAvailability() async {
+    if (_nfcChecking) return;
+    setState(() => _nfcChecking = true);
+    try {
+      final available = await NfcManager.instance.isAvailable();
+      if (!mounted) return;
+      setState(() {
+        _nfcAvailable = available;
+        _nfcStatus = available
+            ? 'NFC is available. Tap "Scan Tag".'
+            : 'NFC is not available on this device.';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _nfcAvailable = false;
+        _nfcStatus = 'Failed to check NFC availability.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _nfcChecking = false);
+      }
+    }
+  }
+
+  Future<void> _scanNfcTag() async {
+    if (_nfcScanning) return;
+    if (!_nfcAvailable) {
+      await _checkNfcAvailability();
+      if (!_nfcAvailable || !mounted) return;
+    }
+
+    setState(() {
+      _nfcScanning = true;
+      _nfcStatus = 'Hold a tag near the phone...';
+    });
+
+    NfcManager.instance.startSession(
+      onDiscovered: (NfcTag tag) async {
+        if (!mounted) return;
+        final payload = tag.data.toString();
+        setState(() {
+          _nfcLastTag = payload;
+          _nfcStatus = 'Tag read successfully.';
+          _nfcScanning = false;
+        });
+        await NfcManager.instance.stopSession();
+      },
+      onError: (error) async {
+        if (!mounted) return;
+        setState(() {
+          _nfcStatus = 'NFC scan failed: ${error.message}';
+          _nfcScanning = false;
+        });
+        await NfcManager.instance.stopSession(errorMessage: error.message);
+      },
+    );
+  }
+
+  Widget _nfcTestCard() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: card,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: stroke),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.nfc_rounded, color: widget.accentColor),
+              const SizedBox(width: 8),
+              const Text(
+                'NFC Test',
+                style: TextStyle(color: ink, fontWeight: FontWeight.w900),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _nfcStatus,
+            style: const TextStyle(color: muted, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _nfcChecking ? null : _checkNfcAvailability,
+                  icon: const Icon(Icons.settings_input_antenna_rounded),
+                  label: Text(_nfcChecking ? 'Checking...' : 'Check NFC'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: (_nfcScanning || !_nfcAvailable)
+                      ? null
+                      : _scanNfcTag,
+                  icon: const Icon(Icons.nfc_rounded),
+                  label: Text(_nfcScanning ? 'Scanning...' : 'Scan Tag'),
+                ),
+              ),
+            ],
+          ),
+          if (_nfcLastTag.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0F172A),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: stroke),
+              ),
+              child: Text(
+                _nfcLastTag,
+                style: const TextStyle(
+                  color: Color(0xFFCBD5F5),
+                  fontSize: 12,
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   String _assistantName(SezaAiLanguage language) {
@@ -295,18 +435,18 @@ class _SezaServiceAssistantScreenState
       );
       _speechReady = available;
       if (!available && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_speechUnavailableText())),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(_speechUnavailableText())));
       }
       _speechLocaleId = await _resolveSpeechLocale();
       return available;
     } catch (_) {
       _speechReady = false;
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_speechUnavailableText())),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(_speechUnavailableText())));
       }
       return false;
     } finally {
@@ -413,9 +553,9 @@ class _SezaServiceAssistantScreenState
   void _onSpeechError(SpeechRecognitionError error) {
     if (!mounted) return;
     setState(() => _isListening = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(_speechUnavailableText())),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(_speechUnavailableText())));
   }
 
   void _scrollToEnd() {
@@ -492,31 +632,37 @@ class _SezaServiceAssistantScreenState
       final lines = <String>[reply.summary];
       if (reply.highlights.isNotEmpty) {
         lines.add('');
-        lines.add(_language == SezaAiLanguage.fr
-            ? 'Highlights'
-            : _language == SezaAiLanguage.ht
-            ? 'Pwen kle'
-            : 'Highlights');
+        lines.add(
+          _language == SezaAiLanguage.fr
+              ? 'Highlights'
+              : _language == SezaAiLanguage.ht
+              ? 'Pwen kle'
+              : 'Highlights',
+        );
         lines.add(_formatBulletList(reply.highlights));
       }
       if (reply.actions.isNotEmpty) {
         lines.add('');
-        lines.add(_language == SezaAiLanguage.fr
-            ? 'Actions'
-            : _language == SezaAiLanguage.ht
-            ? 'Aksyon'
-            : 'Actions');
+        lines.add(
+          _language == SezaAiLanguage.fr
+              ? 'Actions'
+              : _language == SezaAiLanguage.ht
+              ? 'Aksyon'
+              : 'Actions',
+        );
         lines.add(_formatBulletList(reply.actions));
       }
       _appendAssistantMessage(lines.join('\n'));
     } catch (_) {
       if (!mounted) return;
       setState(() => _isSending = false);
-      _appendAssistantMessage(_language == SezaAiLanguage.fr
-          ? 'Resume indisponible.'
-          : _language == SezaAiLanguage.ht
-          ? 'Rezime pa disponib.'
-          : 'Summary unavailable.');
+      _appendAssistantMessage(
+        _language == SezaAiLanguage.fr
+            ? 'Resume indisponible.'
+            : _language == SezaAiLanguage.ht
+            ? 'Rezime pa disponib.'
+            : 'Summary unavailable.',
+      );
     }
   }
 
@@ -532,42 +678,51 @@ class _SezaServiceAssistantScreenState
       setState(() => _isSending = false);
       final lines = <String>[];
       if (reply.suggestions.isNotEmpty) {
-        lines.add(_language == SezaAiLanguage.fr
-            ? 'Suggestions'
-            : _language == SezaAiLanguage.ht
-            ? 'Konsèy'
-            : 'Suggestions');
+        lines.add(
+          _language == SezaAiLanguage.fr
+              ? 'Suggestions'
+              : _language == SezaAiLanguage.ht
+              ? 'Konsèy'
+              : 'Suggestions',
+        );
         lines.add(_formatBulletList(reply.suggestions));
       }
       if (reply.risks.isNotEmpty) {
         lines.add('');
-        lines.add(_language == SezaAiLanguage.fr
-            ? 'Risques'
-            : _language == SezaAiLanguage.ht
-            ? 'Risk'
-            : 'Risks');
+        lines.add(
+          _language == SezaAiLanguage.fr
+              ? 'Risques'
+              : _language == SezaAiLanguage.ht
+              ? 'Risk'
+              : 'Risks',
+        );
         lines.add(_formatBulletList(reply.risks));
       }
-      _appendAssistantMessage(lines.isEmpty
-          ? (_language == SezaAiLanguage.fr
-              ? 'Aucune suggestion pour le moment.'
-              : _language == SezaAiLanguage.ht
-              ? 'Pa gen konsèy pou kounye a.'
-              : 'No suggestions right now.')
-          : lines.join('\n'));
+      _appendAssistantMessage(
+        lines.isEmpty
+            ? (_language == SezaAiLanguage.fr
+                  ? 'Aucune suggestion pour le moment.'
+                  : _language == SezaAiLanguage.ht
+                  ? 'Pa gen konsèy pou kounye a.'
+                  : 'No suggestions right now.')
+            : lines.join('\n'),
+      );
     } catch (_) {
       if (!mounted) return;
       setState(() => _isSending = false);
-      _appendAssistantMessage(_language == SezaAiLanguage.fr
-          ? 'Suggestions indisponibles.'
-          : _language == SezaAiLanguage.ht
-          ? 'Konsèy pa disponib.'
-          : 'Suggestions unavailable.');
+      _appendAssistantMessage(
+        _language == SezaAiLanguage.fr
+            ? 'Suggestions indisponibles.'
+            : _language == SezaAiLanguage.ht
+            ? 'Konsèy pa disponib.'
+            : 'Suggestions unavailable.',
+      );
     }
   }
 
   Future<void> _handleExplainTransaction({String? reference}) async {
-    final ref = reference ??
+    final ref =
+        reference ??
         await _promptText(
           title: _language == SezaAiLanguage.fr
               ? 'Reference transaction'
@@ -591,32 +746,35 @@ class _SezaServiceAssistantScreenState
       );
       if (!mounted) return;
       setState(() => _isSending = false);
-      final lines = <String>[
-        reply.explanation,
-      ];
+      final lines = <String>[reply.explanation];
       if (reply.nextSteps.isNotEmpty) {
         lines.add('');
-        lines.add(_language == SezaAiLanguage.fr
-            ? 'Etapes suivantes'
-            : _language == SezaAiLanguage.ht
-            ? 'Pwochen etap'
-            : 'Next steps');
+        lines.add(
+          _language == SezaAiLanguage.fr
+              ? 'Etapes suivantes'
+              : _language == SezaAiLanguage.ht
+              ? 'Pwochen etap'
+              : 'Next steps',
+        );
         lines.add(_formatBulletList(reply.nextSteps));
       }
       _appendAssistantMessage(lines.join('\n'));
     } catch (_) {
       if (!mounted) return;
       setState(() => _isSending = false);
-      _appendAssistantMessage(_language == SezaAiLanguage.fr
-          ? 'Explication indisponible.'
-          : _language == SezaAiLanguage.ht
-          ? 'Eksplikasyon pa disponib.'
-          : 'Explanation unavailable.');
+      _appendAssistantMessage(
+        _language == SezaAiLanguage.fr
+            ? 'Explication indisponible.'
+            : _language == SezaAiLanguage.ht
+            ? 'Eksplikasyon pa disponib.'
+            : 'Explanation unavailable.',
+      );
     }
   }
 
   Future<void> _handleSupportReply({String? message}) async {
-    final text = message ??
+    final text =
+        message ??
         await _promptText(
           title: _language == SezaAiLanguage.fr
               ? 'Message client'
@@ -647,11 +805,13 @@ class _SezaServiceAssistantScreenState
     } catch (_) {
       if (!mounted) return;
       setState(() => _isSending = false);
-      _appendAssistantMessage(_language == SezaAiLanguage.fr
-          ? 'Support indisponible.'
-          : _language == SezaAiLanguage.ht
-          ? 'Sipò pa disponib.'
-          : 'Support unavailable.');
+      _appendAssistantMessage(
+        _language == SezaAiLanguage.fr
+            ? 'Support indisponible.'
+            : _language == SezaAiLanguage.ht
+            ? 'Sipò pa disponib.'
+            : 'Support unavailable.',
+      );
     }
   }
 
@@ -791,21 +951,23 @@ class _SezaServiceAssistantScreenState
     return Wrap(
       spacing: 8,
       runSpacing: 8,
-      children: SezaAiLanguage.sezaSupportOrder.map((language) {
-        final selected = language == _language;
-        return ChoiceChip(
-          label: Text(language.shortLabel),
-          selected: selected,
-          onSelected: (_) => _setLanguage(language),
-          selectedColor: widget.accentColor,
-          backgroundColor: const Color(0xFF111827),
-          labelStyle: TextStyle(
-            color: selected ? Colors.white : const Color(0xFFCBD5F5),
-            fontWeight: FontWeight.w800,
-          ),
-          showCheckmark: false,
-        );
-      }).toList(growable: false),
+      children: SezaAiLanguage.sezaSupportOrder
+          .map((language) {
+            final selected = language == _language;
+            return ChoiceChip(
+              label: Text(language.shortLabel),
+              selected: selected,
+              onSelected: (_) => _setLanguage(language),
+              selectedColor: widget.accentColor,
+              backgroundColor: const Color(0xFF111827),
+              labelStyle: TextStyle(
+                color: selected ? Colors.white : const Color(0xFFCBD5F5),
+                fontWeight: FontWeight.w800,
+              ),
+              showCheckmark: false,
+            );
+          })
+          .toList(growable: false),
     );
   }
 
@@ -967,10 +1129,7 @@ class _SezaServiceAssistantScreenState
               const SizedBox(width: 8),
               Text(
                 label,
-                style: const TextStyle(
-                  color: ink,
-                  fontWeight: FontWeight.w800,
-                ),
+                style: const TextStyle(color: ink, fontWeight: FontWeight.w800),
               ),
             ],
           ),
@@ -989,10 +1148,7 @@ class _SezaServiceAssistantScreenState
             const SizedBox(height: 8),
             Text(
               transcript,
-              style: const TextStyle(
-                color: muted,
-                fontWeight: FontWeight.w700,
-              ),
+              style: const TextStyle(color: muted, fontWeight: FontWeight.w700),
             ),
           ],
         ],
@@ -1107,10 +1263,7 @@ class _SezaServiceAssistantScreenState
                     : _language == SezaAiLanguage.ht
                     ? 'Vant jodia'
                     : 'Today sales',
-                style: const TextStyle(
-                  color: ink,
-                  fontWeight: FontWeight.w900,
-                ),
+                style: const TextStyle(color: ink, fontWeight: FontWeight.w900),
               ),
             ],
           ),
@@ -1375,8 +1528,10 @@ class _SezaServiceAssistantScreenState
                 hintText: _inputHint(_language),
                 filled: true,
                 fillColor: const Color(0xFF0F172A),
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
                   borderSide: const BorderSide(color: Color(0xFF1E293B)),
@@ -1432,10 +1587,7 @@ class _SezaServiceAssistantScreenState
       ),
       child: Text(
         _voicePromptText(_language),
-        style: const TextStyle(
-          color: muted,
-          fontWeight: FontWeight.w700,
-        ),
+        style: const TextStyle(color: muted, fontWeight: FontWeight.w700),
       ),
     );
   }
@@ -1538,9 +1690,7 @@ class _SezaServiceAssistantScreenState
                         onPressed: () => Navigator.of(context).maybePop(),
                         icon: Icon(Icons.arrow_back, color: widget.accentColor),
                       ),
-                      Expanded(
-                        child: _breadcrumbHeader(),
-                      ),
+                      Expanded(child: _breadcrumbHeader()),
                       IconButton(
                         tooltip: 'Clear',
                         onPressed: _clearConversation,
@@ -1566,6 +1716,8 @@ class _SezaServiceAssistantScreenState
                       _quickActionGrid(),
                       const SizedBox(height: 12),
                       _assistantToolsGrid(),
+                      const SizedBox(height: 12),
+                      _nfcTestCard(),
                       const SizedBox(height: 12),
                       _summaryCard(),
                       const SizedBox(height: 12),
@@ -1614,6 +1766,182 @@ class _SezaServiceAssistantScreenState
           ),
         ],
       ),
+    );
+  }
+
+  String _serviceDisplayName(String serviceKey) {
+    switch (serviceKey.trim().toLowerCase()) {
+      case 'moncash':
+        return 'MonCash';
+      case 'sezapay':
+        return 'SezaPay';
+      case 'topup':
+        return 'Topup';
+      case 'esim':
+        return 'eSIM';
+      case 'carnetplus':
+        return 'Carnet+';
+      case 'transfert':
+      case 'transfer':
+      case 'ria':
+        return 'Ria Transfer';
+      case 'boutik':
+        return 'Boutik';
+      case 'natcash':
+        return 'NatCash';
+      case 'sogebank':
+        return 'Sogebank';
+      case 'unibank':
+        return 'Unibank';
+      case 'services':
+      default:
+        return 'Services';
+    }
+  }
+
+  String _serviceInsightTitle(SezaAiLanguage language) {
+    switch (language) {
+      case SezaAiLanguage.fr:
+        return 'Conseil du service';
+      case SezaAiLanguage.ht:
+        return 'Konsèy sevis la';
+      case SezaAiLanguage.en:
+        return 'Service Tip';
+    }
+  }
+
+  String _serviceInsightCtaLabel(SezaAiLanguage language) {
+    switch (language) {
+      case SezaAiLanguage.fr:
+        return 'Voir le guide complet';
+      case SezaAiLanguage.ht:
+        return 'Wè gid konplè a';
+      case SezaAiLanguage.en:
+        return 'View full guide';
+    }
+  }
+
+  void _openServiceInsightPage(
+    BuildContext context, {
+    required String serviceKey,
+    required Color accentColor,
+    required SezaAiLanguage language,
+  }) {
+    final profile = _serviceAssistant;
+    final insight = profile.insightFor(language);
+    final overview = profile.welcomeFor(language);
+    final prompts = profile.quickPromptsFor(language);
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      isScrollControlled: true,
+      builder: (ctx) {
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.55,
+          maxChildSize: 0.85,
+          minChildSize: 0.35,
+          builder: (_, scrollCtrl) {
+            return ListView(
+              controller: scrollCtrl,
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 20),
+                    decoration: BoxDecoration(
+                      color: stroke,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: accentColor.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        Icons.insights_rounded,
+                        color: accentColor,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      _serviceInsightTitle(language),
+                      style: const TextStyle(
+                        color: ink,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: bg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: stroke),
+                  ),
+                  child: Text(
+                    insight,
+                    style: const TextStyle(
+                      color: ink,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  overview,
+                  style: const TextStyle(color: muted, fontSize: 14),
+                ),
+                if (prompts.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  ...prompts.map(
+                    (p) => Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: accentColor,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              p,
+                              style: const TextStyle(
+                                color: ink,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            );
+          },
+        );
+      },
     );
   }
 }

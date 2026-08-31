@@ -43,6 +43,21 @@ android/buildlog.txt
 .tmp_production_admin.js
 .tmp_production_package.json
 
+# Local credentials and runtime data
+.env
+**/.env
+**/.env.*
+!**/.env.example
+*.db
+*.db-shm
+*.db-wal
+.tmp_production_*
+.claude/
+
+# Generated caches/reports inside vendored Flutter plugins
+third_party/**/.gradle/
+third_party/**/build/reports/
+
 # Symbolication related
 app.*.symbols
 

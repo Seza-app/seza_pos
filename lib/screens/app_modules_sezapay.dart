@@ -20,11 +20,7 @@ class SezaPayZelleScreen extends StatefulWidget {
 
 class _SezaPayZelleScreenState extends State<SezaPayZelleScreen>
     with WidgetsBindingObserver {
-  final String apiBase = (() {
-    const envBase = String.fromEnvironment('API_BASE', defaultValue: '');
-    if (envBase.trim().isNotEmpty) return envBase.trim();
-    return 'https://api.seza.cash';
-  })();
+  final String apiBase = SezaBackendConfig.apiBase;
 
   static const Color bg = Color(0xFF020617);
   static const Color card = Color(0xFF0B1220);
@@ -582,6 +578,15 @@ class _SezaPayZelleScreenState extends State<SezaPayZelleScreen>
         elevation: 0,
         title: Text('SezaPay • Zelle', style: posTitle.copyWith(color: orange)),
         actions: [
+          IconButton(
+            tooltip: 'National payment infrastructure proposal',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const SezaPayNationalProposalScreen(),
+              ),
+            ),
+            icon: const Icon(Icons.account_balance_rounded, color: primary),
+          ),
           _serviceAiActionButton(
             context,
             serviceKey: 'sezapay',

@@ -2,10 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>XSeza AI</string>
+	<string>Sezarea</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -13,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>XSeza AI</string>
+	<string>Sezarea</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -23,6 +25,41 @@
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>NFCReaderUsageDescription</key>
+	<string>XSeza AI utilise le NFC pour lire des tags pendant les tests POS.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Examify utilise la camera pour prendre une photo de la copie a corriger.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>SezaPay utilise votre position pendant la session pour le suivi de securite des revendeurs.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>XSeza AI a besoin du micro pour enregistrer et envoyer des messages vocaux.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Examify utilise la galerie pour importer une photo de copie a corriger.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>XSeza AI utilise la reconnaissance vocale pour comprendre vos demandes.</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneClassName</key>
+					<string>UIWindowScene</string>
+					<key>UISceneConfigurationName</key>
+					<string>flutter</string>
+					<key>UISceneDelegateClassName</key>
+					<string>FlutterSceneDelegate</string>
+					<key>UISceneStoryboardFile</key>
+					<string>Main</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
@@ -41,19 +78,5 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>CADisableMinimumFrameDurationOnPhone</key>
-	<true/>
-	<key>UIApplicationSupportsIndirectInputEvents</key>
-	<true/>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>SezaPay utilise votre position pendant la session pour le suivi de securite des revendeurs.</string>
-	<key>NSCameraUsageDescription</key>
-	<string>Examify utilise la camera pour prendre une photo de la copie a corriger.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>XSeza AI a besoin du micro pour enregistrer et envoyer des messages vocaux.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Examify utilise la galerie pour importer une photo de copie a corriger.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>XSeza AI utilise la reconnaissance vocale pour comprendre vos demandes.</string>
 </dict>
 </plist>

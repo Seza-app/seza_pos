@@ -3,7 +3,7 @@ part of 'app_modules.dart';
 class ResellerTrackingService {
   ResellerTrackingService._();
 
-  static const String _apiBase = 'https://api.seza.cash';
+  static const String _apiBase = SezaBackendConfig.apiBase;
   static const Duration _heartbeatEvery = Duration(seconds: 45);
   static const String _consentVersion = 'gps-v1-2026-02-28';
   static const String _prefsNoticeKey = 'tracking_notice_seen_v1';

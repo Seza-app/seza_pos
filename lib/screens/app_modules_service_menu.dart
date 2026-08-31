@@ -29,13 +29,8 @@ class ServiceMenuScreen extends StatelessWidget {
   static const Color muted = Color(0xFF94A3B8);
   static const Color moncashOrange = Color(0xFFF97316);
   static const Color comingSoon = Color(0xFFF59E0B);
-  static const String _apiBase = 'https://api.seza.cash';
-  static const List<String> _moncashRequestEndpoints = <String>[
-    '/api/reseller/wallet/moncash-request',
-    '/api/pos/wallet/moncash-request',
-    '/api/pos/moncash/request',
-    '/api/moncash-request',
-  ];
+  static final ValueNotifier<WalletMonitorSummary> walletMonitorSummary =
+      ValueNotifier<WalletMonitorSummary>(const WalletMonitorSummary());
 
   bool _isServiceEnabled(String key) {
     if (serviceAccess.containsKey(key)) return serviceAccess[key] == true;
@@ -68,18 +63,53 @@ class ServiceMenuScreen extends StatelessWidget {
       sessionToken: sessionToken,
       resellerId: resellerId,
     );
+    await SezaOsRuntime.instance.unbindAuthenticatedSession();
+    await AuthSessionStore.clear();
     if (!context.mounted) return;
     Navigator.pushNamedAndRemoveUntil(context, '/login', (_) => false);
   }
 
-  void _openMoncashWallet(BuildContext context) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) =>
-            MoncashPosScreen(resellerId: resellerId, agentName: agentName),
-      ),
-    );
+  Future<void> _openExternalWalletApp(
+    BuildContext context,
+    ExternalWalletApp wallet,
+  ) async {
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!context.mounted) return;
+    final label = ExternalWalletAppLauncher.walletLabel(wallet);
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      _showSnack(context, '$label payments are available on Android POS.');
+      return;
+    }
+    try {
+      final installed = await ExternalWalletAppLauncher.isInstalled(wallet);
+      if (!context.mounted) return;
+      if (!installed) {
+        _showSnack(context, 'Set up $label payments on this device first.');
+        return;
+      }
+      final monitorEnabled =
+          await ExternalWalletAppLauncher.hasNotificationMonitorPermission();
+      if (!context.mounted) return;
+      if (!monitorEnabled) {
+        _showSnack(
+          context,
+          'Enable Seza transaction monitor to auto-detect $label receipts.',
+        );
+      }
+      final opened = await ExternalWalletAppLauncher.launch(wallet);
+      if (!context.mounted) return;
+      if (!opened) {
+        _showSnack(context, '$label payments are not ready on this device.');
+        return;
+      }
+      _showSnack(
+        context,
+        'Complete the $label payment, then return to Seza to record and print.',
+      );
+    } on PlatformException {
+      if (!context.mounted) return;
+      _showSnack(context, '$label payments are not ready on this device.');
+    }
   }
 
   Future<void> _openProfile(BuildContext context) async {
@@ -98,210 +128,6 @@ class ServiceMenuScreen extends StatelessWidget {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  String? _normalizeMoncashPhone(String raw) {
-    var digits = raw.replaceAll(RegExp(r'\D'), '');
-    if (digits.isEmpty) return '';
-    if (digits.length == 8) digits = '509$digits';
-    if (digits.length != 11 || !digits.startsWith('509')) return null;
-    return digits;
-  }
-
-  Map<String, dynamic> _decodeJsonBody(String body) {
-    if (body.trim().isEmpty) return const <String, dynamic>{};
-    try {
-      final decoded = jsonDecode(body);
-      if (decoded is Map<String, dynamic>) return decoded;
-      if (decoded is Map) {
-        return decoded.map((key, value) => MapEntry(key.toString(), value));
-      }
-      return <String, dynamic>{'raw': decoded.toString()};
-    } catch (_) {
-      return <String, dynamic>{'raw': body};
-    }
-  }
-
-  String _extractMoncashError(
-    Map<String, dynamic> data,
-    int statusCode,
-    String endpoint,
-  ) {
-    final msg = (data['error'] ?? data['message'] ?? '').toString().trim();
-    if (msg.isNotEmpty) return msg;
-    return 'HTTP $statusCode sur $endpoint';
-  }
-
-  Future<_MoncashGatewayRequestInput?> _askMoncashGatewayInput(
-    BuildContext context,
-  ) async {
-    final amountController = TextEditingController();
-    final phoneController = TextEditingController();
-    String? inlineError;
-
-    final result = await showDialog<_MoncashGatewayRequestInput>(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (stateContext, setState) {
-            return AlertDialog(
-              title: const Text('Passerelle MonCash'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: amountController,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(
-                      labelText: 'Montant HTG',
-                      hintText: 'ex: 500',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: phoneController,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(
-                      labelText: 'Téléphone MonCash (optionnel)',
-                      hintText: '509XXXXXXXX',
-                    ),
-                  ),
-                  if (inlineError != null) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      inlineError!,
-                      style: const TextStyle(
-                        color: Color(0xFFDC2626),
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('Annuler'),
-                ),
-                ElevatedButton(
-                  onPressed: () {
-                    final amountRaw = amountController.text
-                        .replaceAll(RegExp(r'[^0-9.,]'), '')
-                        .replaceAll(',', '.')
-                        .trim();
-                    final amount = double.tryParse(amountRaw);
-                    final phone = _normalizeMoncashPhone(phoneController.text);
-
-                    if (amount == null || amount < 100) {
-                      setState(() => inlineError = 'Montant minimum: 100 HTG.');
-                      return;
-                    }
-                    if (phone == null) {
-                      setState(
-                        () => inlineError =
-                            'Numéro invalide. Utilisez 509XXXXXXXX ou vide.',
-                      );
-                      return;
-                    }
-
-                    Navigator.pop(
-                      dialogContext,
-                      _MoncashGatewayRequestInput(
-                        amountHtg: amount,
-                        moncashPhone: phone,
-                      ),
-                    );
-                  },
-                  child: const Text('Ouvrir la passerelle'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    amountController.dispose();
-    phoneController.dispose();
-    return result;
-  }
-
-  Future<void> _openMoncashGateway(BuildContext context) async {
-    final input = await _askMoncashGatewayInput(context);
-    if (input == null || !context.mounted) return;
-
-    final payload = jsonEncode({
-      'amountHTG': input.amountHtg,
-      'moncashPhone': input.moncashPhone,
-      'agentName': agentName,
-      'resellerId': resellerId,
-    });
-
-    String? redirectUrl;
-    String? reference;
-    String? lastError;
-
-    for (final endpoint in _moncashRequestEndpoints) {
-      try {
-        final uri = Uri.parse('$_apiBase$endpoint');
-        final response = await http
-            .post(
-              uri,
-              headers: const {'Content-Type': 'application/json'},
-              body: payload,
-            )
-            .timeout(const Duration(seconds: 25));
-
-        final data = _decodeJsonBody(response.body);
-        final currentUrl = (data['redirectUrl'] ?? '').toString().trim();
-
-        if (response.statusCode == 200 &&
-            data['ok'] == true &&
-            currentUrl.isNotEmpty) {
-          redirectUrl = currentUrl;
-          reference = (data['reference'] ?? '').toString().trim();
-          break;
-        }
-
-        lastError = _extractMoncashError(data, response.statusCode, endpoint);
-      } on TimeoutException {
-        lastError = 'Timeout MonCash sur $endpoint.';
-      } catch (_) {
-        lastError = 'Erreur réseau MonCash sur $endpoint.';
-      }
-    }
-
-    if (!context.mounted) return;
-    if (redirectUrl == null) {
-      _showSnack(
-        context,
-        lastError ?? 'La création du paiement MonCash a échoué.',
-      );
-      return;
-    }
-
-    final link = Uri.tryParse(redirectUrl);
-    if (link == null) {
-      _showSnack(context, 'redirectUrl MonCash invalide.');
-      return;
-    }
-
-    final opened = await launchUrl(link, mode: LaunchMode.externalApplication);
-    if (!context.mounted) return;
-    if (!opened) {
-      _showSnack(context, 'Impossible d’ouvrir MonCash automatiquement.');
-      return;
-    }
-
-    _showSnack(
-      context,
-      reference == null || reference.isEmpty
-          ? 'Passerelle MonCash ouverte.'
-          : 'Passerelle MonCash ouverte. Réf: $reference',
-    );
   }
 
   void _openGatewayPlaceholder(
@@ -331,14 +157,10 @@ class ServiceMenuScreen extends StatelessWidget {
   ) async {
     switch (gateway) {
       case _AddMoneyGateway.moncash:
-        await _openMoncashGateway(context);
+        await _openMonCashAddMoneyOptions(context);
         break;
       case _AddMoneyGateway.natcash:
-        _openGatewayPlaceholder(
-          context,
-          'NatCash',
-          message: 'NatCash sera disponible bientôt.',
-        );
+        await _openExternalWalletApp(context, ExternalWalletApp.natcash);
         break;
       case _AddMoneyGateway.stripe:
         _openGatewayPlaceholder(
@@ -364,7 +186,154 @@ class ServiceMenuScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _openMonCashAddMoneyOptions(BuildContext context) async {
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!context.mounted) return;
+    final action = await showModalBottomSheet<_MonCashAddMoneyAction>(
+      context: context,
+      backgroundColor: card,
+      barrierColor: Colors.black.withValues(alpha: 0.66),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        Widget option({
+          required _MonCashAddMoneyAction value,
+          required String title,
+          required String subtitle,
+          required IconData icon,
+        }) {
+          return InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => Navigator.pop(sheetContext, value),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: stroke),
+                color: const Color(0xFF0A1020),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      color: moncashOrange.withValues(alpha: 0.16),
+                    ),
+                    child: Icon(icon, color: moncashOrange),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: const TextStyle(
+                            color: ink,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 14,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          style: TextStyle(
+                            color: muted.withValues(alpha: 0.95),
+                            fontWeight: FontWeight.w600,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    size: 13,
+                    color: muted,
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'MonCash',
+                  style: TextStyle(
+                    color: ink,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 18,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Choisissez comment traiter cette opération.',
+                  style: TextStyle(
+                    color: muted.withValues(alpha: 0.95),
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                option(
+                  value: _MonCashAddMoneyAction.openApp,
+                  title: 'Ouvrir MonCash app',
+                  subtitle: 'Lancer l’application officielle installée',
+                  icon: Icons.open_in_new_rounded,
+                ),
+                const SizedBox(height: 8),
+                option(
+                  value: _MonCashAddMoneyAction.manualCashout,
+                  title: 'Cash-out manuel Seza',
+                  subtitle:
+                      'Enregistrer hors app, débiter prefund et suivre le reçu',
+                  icon: Icons.receipt_long_rounded,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (!context.mounted || action == null) return;
+    switch (action) {
+      case _MonCashAddMoneyAction.openApp:
+        await _openExternalWalletApp(context, ExternalWalletApp.moncash);
+        break;
+      case _MonCashAddMoneyAction.manualCashout:
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => MoncashRetraitScreen(
+              resellerId: resellerId,
+              agentName: agentName,
+              sessionToken: sessionToken,
+              initialMode: 'manual',
+              lockMode: true,
+              lockPhone: true,
+              sourceLabel: 'MonCash app / cash-out manuel Seza',
+            ),
+          ),
+        );
+        break;
+    }
+  }
+
   Future<void> _openAddMoney(BuildContext context) async {
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!context.mounted) return;
     final gateway = await showModalBottomSheet<_AddMoneyGateway>(
       context: context,
       isScrollControlled: true,
@@ -511,7 +480,7 @@ class ServiceMenuScreen extends StatelessWidget {
                   option(
                     _AddMoneyGateway.moncash,
                     title: 'MonCash',
-                    subtitle: 'Passerelle MonCash',
+                    subtitle: 'Paiement marchand',
                     icon: Icons.account_balance_wallet_rounded,
                     color: moncashOrange,
                     assetPath: 'assets/moncash.png',
@@ -520,7 +489,7 @@ class ServiceMenuScreen extends StatelessWidget {
                   option(
                     _AddMoneyGateway.natcash,
                     title: 'NatCash',
-                    subtitle: 'Bientôt disponible',
+                    subtitle: 'Paiement marchand',
                     icon: Icons.payments_rounded,
                     color: const Color(0xFF22D3EE),
                     assetPath: 'assets/natcom.png',
@@ -569,20 +538,12 @@ class ServiceMenuScreen extends StatelessWidget {
     await _handleAddMoneyGateway(context, gateway);
   }
 
-  void _openService(BuildContext context, String serviceName) {
+  Future<void> _openService(BuildContext context, String serviceName) async {
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!context.mounted) return;
     switch (serviceName) {
-      case 'Seza Talk':
-      case 'XSeza AI':
-        unawaited(
-          _openSezaServiceAiSheet(
-            context,
-            serviceKey: 'services',
-            resellerId: resellerId,
-          ),
-        );
-        break;
       case 'Moncash':
-        _openMoncashWallet(context);
+        await _openExternalWalletApp(context, ExternalWalletApp.moncash);
         break;
       case 'Carnet+':
         Navigator.push(
@@ -593,14 +554,33 @@ class ServiceMenuScreen extends StatelessWidget {
           ),
         );
         break;
-      case 'Natcash':
-        _openGatewayPlaceholder(
+      case 'Kanbizz':
+        Navigator.push(
           context,
-          'NatCash',
-          serviceKey: 'natcash',
-          message:
-              'NatCash sera disponible bientôt pour la recharge wallet depuis ce module.',
+          MaterialPageRoute(
+            builder: (_) => KanbizzScreen(
+              resellerId: resellerId,
+              agentName: agentName,
+              sessionToken: sessionToken,
+            ),
+          ),
         );
+        break;
+      case 'Sol Dijital':
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => KanbizzScreen(
+              resellerId: resellerId,
+              agentName: agentName,
+              sessionToken: sessionToken,
+              experience: KanbizzExperience.solDijital,
+            ),
+          ),
+        );
+        break;
+      case 'Natcash':
+        await _openExternalWalletApp(context, ExternalWalletApp.natcash);
         break;
       case 'Topup':
         Navigator.push(
@@ -611,6 +591,7 @@ class ServiceMenuScreen extends StatelessWidget {
               agentName: agentName,
               accessCode: accessCode,
               token: token,
+              sessionToken: sessionToken,
               canTransfer: canTransfer,
               serviceAccess: serviceAccess,
             ),
@@ -626,6 +607,18 @@ class ServiceMenuScreen extends StatelessWidget {
               agentName: agentName,
               accessCode: accessCode,
               token: token,
+            ),
+          ),
+        );
+        break;
+      case 'Tolocrypto':
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => TolocryptoScreen(
+              vendorId: resellerId,
+              agentName: agentName,
+              accessCode: accessCode,
             ),
           ),
         );
@@ -662,6 +655,15 @@ class ServiceMenuScreen extends StatelessWidget {
           ),
         );
         break;
+      case 'Wooliber':
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) =>
+                WooliberScreen(resellerId: resellerId, agentName: agentName),
+          ),
+        );
+        break;
       case 'Ria Transfert':
         if (!canTransfer) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -676,9 +678,26 @@ class ServiceMenuScreen extends StatelessWidget {
           MaterialPageRoute(
             builder: (_) => PosTransferWebViewScreen(
               url:
-                  'https://api.seza.cash/pos_transfer.html?resellerId=${Uri.encodeComponent(accessCode.isNotEmpty ? accessCode : resellerId)}&agentName=${Uri.encodeComponent(agentName)}&service=${Uri.encodeComponent('Ria Cash Pickup')}',
+                  '${SezaBackendConfig.apiBase}/pos_transfer.html?resellerId=${Uri.encodeComponent(accessCode.isNotEmpty ? accessCode : resellerId)}&agentName=${Uri.encodeComponent(agentName)}&service=${Uri.encodeComponent('Ria Cash Pickup')}',
               title: 'Ria Money Transfert',
               resellerId: resellerId,
+              serviceKey: 'transfer',
+            ),
+          ),
+        );
+        break;
+      case 'Flight Tracker':
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => SezaAirportConnectScreen(
+              resellerId: resellerId,
+              agentName: agentName,
+              accessCode: accessCode,
+              token: token,
+              canTransfer: canTransfer,
+              serviceAccess: serviceAccess,
+              walletBalanceHTG: walletBalanceHTG,
             ),
           ),
         );
@@ -757,6 +776,13 @@ class ServiceMenuScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 8),
+              ValueListenableBuilder<WalletMonitorSummary>(
+                valueListenable: ServiceMenuScreen.walletMonitorSummary,
+                builder: (context, summary, _) {
+                  return _walletMonitorStrip(summary);
+                },
+              ),
+              const SizedBox(height: 8),
               Center(child: addMoneyButton),
               const SizedBox(height: 6),
               Text(
@@ -771,6 +797,82 @@ class ServiceMenuScreen extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+
+  Widget _walletMonitorStrip(WalletMonitorSummary summary) {
+    final hasRows = summary.count > 0;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF111827),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: moncashOrange.withValues(alpha: 0.35)),
+      ),
+      child: hasRows
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.receipt_long_rounded,
+                      color: moncashOrange,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Wallet records: ${summary.count} • Sales ${summary.salesHtg.toStringAsFixed(0)} HTG • Fees ${summary.feesHtg.toStringAsFixed(0)} HTG',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: ink,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (summary.lastReference.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    '${summary.lastMethod} • ${summary.lastReference} • ${summary.lastAmountHtg.toStringAsFixed(0)} HTG',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: muted.withValues(alpha: 0.95),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ],
+            )
+          : Row(
+              children: [
+                const Icon(
+                  Icons.notifications_active_outlined,
+                  color: moncashOrange,
+                  size: 16,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Wallet monitor ready: MonCash/Natcash receipts appear here.',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: muted.withValues(alpha: 0.95),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 
@@ -994,20 +1096,12 @@ class ServiceMenuScreen extends StatelessWidget {
       _showSnack(context, '${picked.name} bientôt disponible.');
       return;
     }
-    _openService(context, picked.name);
+    await _openService(context, picked.name);
   }
 
   @override
   Widget build(BuildContext context) {
     final services = <_ServiceItem>[
-      _ServiceItem(
-        serviceKey: 'services',
-        name: 'Seza Talk',
-        icon: Icons.support_agent_rounded,
-        color: sezaAssistantAccent,
-        assetPath: _agentAvatarAsset,
-        enabled: true,
-      ),
       _ServiceItem(
         serviceKey: 'moncash',
         name: 'Moncash',
@@ -1022,6 +1116,20 @@ class ServiceMenuScreen extends StatelessWidget {
         icon: Icons.menu_book_rounded,
         color: const Color(0xFF34D399),
         enabled: _isServiceEnabled('carnetplus'),
+      ),
+      _ServiceItem(
+        serviceKey: 'kanbizz',
+        name: 'Kanbizz',
+        icon: Icons.groups_rounded,
+        color: const Color(0xFF4F46E5),
+        enabled: _isServiceEnabled('kanbizz'),
+      ),
+      _ServiceItem(
+        serviceKey: 'sol_dijital',
+        name: 'Sol Dijital',
+        icon: Icons.savings_rounded,
+        color: const Color(0xFF0EA5A4),
+        enabled: _isServiceEnabled('kanbizz'),
       ),
       _ServiceItem(
         serviceKey: 'natcash',
@@ -1048,11 +1156,25 @@ class ServiceMenuScreen extends StatelessWidget {
         enabled: _isServiceEnabled('sezapay'),
       ),
       _ServiceItem(
+        serviceKey: 'crypto',
+        name: 'Tolocrypto',
+        icon: Icons.currency_bitcoin_rounded,
+        color: const Color(0xFFF59E0B),
+        enabled: _isServiceEnabled('crypto'),
+      ),
+      _ServiceItem(
         serviceKey: 'boutik',
         name: 'Seza Boutik',
         icon: Icons.point_of_sale_rounded,
         color: const Color(0xFF22C55E),
         enabled: _isServiceEnabled('boutik'),
+      ),
+      _ServiceItem(
+        serviceKey: 'wooliber',
+        name: 'Wooliber',
+        icon: Icons.local_taxi_rounded,
+        color: const Color(0xFF14B8A6),
+        enabled: _isServiceEnabled('wooliber'),
       ),
       _ServiceItem(
         serviceKey: 'transfert',
@@ -1062,6 +1184,13 @@ class ServiceMenuScreen extends StatelessWidget {
         assetPath:
             'assets/3f2aaef6-e72a-486f-9bbe-e85a91286914_Authorized-Agent_M_Image.jpg',
         enabled: _isServiceEnabled('transfert'),
+      ),
+      _ServiceItem(
+        serviceKey: 'flight',
+        name: 'Flight Tracker',
+        icon: Icons.flight_takeoff_rounded,
+        color: const Color(0xFF60A5FA),
+        enabled: _isServiceEnabled('flight'),
       ),
       _ServiceItem(
         serviceKey: 'esim',
@@ -1096,181 +1225,506 @@ class ServiceMenuScreen extends StatelessWidget {
       ),
     ];
 
-    return Scaffold(
-      backgroundColor: bg,
-      appBar: AppBar(
+    return _WalletTransactionMonitorBridge(
+      resellerId: resellerId,
+      agentName: agentName,
+      accessCode: accessCode,
+      child: Scaffold(
         backgroundColor: bg,
-        elevation: 0,
-        title: const Text(
-          'Services',
-          style: TextStyle(color: moncashOrange, fontWeight: FontWeight.w900),
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: Center(
-              child: Text(
-                agentName.isEmpty ? resellerId : agentName,
-                style: const TextStyle(
-                  color: muted,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.2,
+        appBar: AppBar(
+          backgroundColor: bg,
+          elevation: 0,
+          title: const Text(
+            'Services',
+            style: TextStyle(color: moncashOrange, fontWeight: FontWeight.w900),
+          ),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 14),
+              child: Center(
+                child: Text(
+                  agentName.isEmpty ? resellerId : agentName,
+                  style: const TextStyle(
+                    color: muted,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.2,
+                  ),
                 ),
               ),
             ),
-          ),
-          IconButton(
-            tooltip: 'Modifier profil',
-            onPressed: () => _openProfile(context),
-            icon: const Icon(Icons.person_add_alt_1_rounded),
-          ),
-          IconButton(
-            tooltip: 'Recherche rapide',
-            onPressed: () => _openServiceFinder(context, services),
-            icon: const Icon(Icons.search_rounded),
-          ),
-          _serviceAiActionButton(
-            context,
-            serviceKey: 'services',
-            resellerId: resellerId,
-          ),
-          IconButton(
-            tooltip: 'Déconnexion',
-            onPressed: () => _logout(context),
-            icon: const Icon(Icons.logout_rounded),
-          ),
-        ],
-      ),
-      body: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
-        child: Column(
-          children: [
-            _walletBox(context),
-            const SizedBox(height: 12),
-            Expanded(
-              child: GridView.builder(
-                itemCount: services.length,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 12,
-                  childAspectRatio: 1.18,
-                ),
-                itemBuilder: (context, index) {
-                  final service = services[index];
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(16),
-                    onTap: () {
-                      if (!service.enabled) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              '${service.name} bientôt disponible.',
-                            ),
-                          ),
-                        );
-                        return;
-                      }
-                      _openService(context, service.name);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: service.enabled
-                            ? card
-                            : card.withValues(alpha: 0.70),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: service.enabled
-                              ? moncashOrange.withValues(alpha: 0.55)
-                              : comingSoon.withValues(alpha: 0.7),
-                          width: 1.6,
-                        ),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x29000000),
-                            blurRadius: 10,
-                            offset: Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          CircleAvatar(
-                            radius: 23,
-                            backgroundColor: service.color.withValues(
-                              alpha: 0.22,
-                            ),
-                            child: service.assetPath == null
-                                ? Icon(service.icon, color: service.color)
-                                : ClipOval(
-                                    child: Image.asset(
-                                      service.assetPath!,
-                                      width: 34,
-                                      height: 34,
-                                      fit: BoxFit.cover,
-                                      errorBuilder:
-                                          (context, error, stackTrace) => Icon(
-                                            service.icon,
-                                            color: service.color,
-                                          ),
-                                    ),
-                                  ),
-                          ),
-                          Text(
-                            service.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: service.enabled ? moncashOrange : muted,
-                              fontWeight: FontWeight.w900,
-                              fontSize: 17,
-                              letterSpacing: 0.2,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: service.enabled
-                                    ? const Color(0xFF16A34A)
-                                    : comingSoon,
-                              ),
-                              color: service.enabled
-                                  ? const Color(0x1A16A34A)
-                                  : comingSoon.withValues(alpha: 0.95),
-                            ),
-                            child: Text(
-                              service.enabled ? 'ACTIF' : 'BIENTÔT',
-                              style: TextStyle(
-                                color: service.enabled
-                                    ? const Color(0xFF86EFAC)
-                                    : const Color(0xFF111827),
-                                fontWeight: FontWeight.w900,
-                                fontSize: 10,
-                                letterSpacing: 0.35,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
+            IconButton(
+              tooltip: 'Modifier profil',
+              onPressed: () => _openProfile(context),
+              icon: const Icon(Icons.person_add_alt_1_rounded),
+            ),
+            IconButton(
+              tooltip: 'Recherche rapide',
+              onPressed: () => _openServiceFinder(context, services),
+              icon: const Icon(Icons.search_rounded),
+            ),
+            _serviceAiActionButton(
+              context,
+              serviceKey: 'services',
+              resellerId: resellerId,
+            ),
+            IconButton(
+              tooltip: 'SezaOS Admin',
+              onPressed: () => openProtectedSezaOsAdmin(context),
+              icon: const Icon(Icons.admin_panel_settings_outlined),
+            ),
+            IconButton(
+              tooltip: 'Déconnexion',
+              onPressed: () => _logout(context),
+              icon: const Icon(Icons.logout_rounded),
             ),
           ],
+        ),
+        body: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+          child: Column(
+            children: [
+              _walletBox(context),
+              const SizedBox(height: 12),
+              Expanded(
+                child: GridView.builder(
+                  itemCount: services.length,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    crossAxisSpacing: 12,
+                    mainAxisSpacing: 12,
+                    childAspectRatio: 1.18,
+                  ),
+                  itemBuilder: (context, index) {
+                    final service = services[index];
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () async {
+                        if (!service.enabled) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                '${service.name} bientôt disponible.',
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+                        await _openService(context, service.name);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: service.enabled
+                              ? card
+                              : card.withValues(alpha: 0.70),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: service.enabled
+                                ? moncashOrange.withValues(alpha: 0.55)
+                                : comingSoon.withValues(alpha: 0.7),
+                            width: 1.6,
+                          ),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x29000000),
+                              blurRadius: 10,
+                              offset: Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            CircleAvatar(
+                              radius: 23,
+                              backgroundColor: service.color.withValues(
+                                alpha: 0.22,
+                              ),
+                              child: service.assetPath == null
+                                  ? Icon(service.icon, color: service.color)
+                                  : ClipOval(
+                                      child: Image.asset(
+                                        service.assetPath!,
+                                        width: 34,
+                                        height: 34,
+                                        fit: BoxFit.cover,
+                                        errorBuilder:
+                                            (context, error, stackTrace) =>
+                                                Icon(
+                                                  service.icon,
+                                                  color: service.color,
+                                                ),
+                                      ),
+                                    ),
+                            ),
+                            Text(
+                              service.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: service.enabled ? moncashOrange : muted,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 17,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: service.enabled
+                                      ? const Color(0xFF16A34A)
+                                      : comingSoon,
+                                ),
+                                color: service.enabled
+                                    ? const Color(0x1A16A34A)
+                                    : comingSoon.withValues(alpha: 0.95),
+                              ),
+                              child: Text(
+                                service.enabled ? 'ACTIF' : 'BIENTÔT',
+                                style: TextStyle(
+                                  color: service.enabled
+                                      ? const Color(0xFF86EFAC)
+                                      : const Color(0xFF111827),
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 10,
+                                  letterSpacing: 0.35,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
+}
+
+class _WalletTransactionMonitorBridge extends StatefulWidget {
+  final String resellerId;
+  final String agentName;
+  final String accessCode;
+  final Widget child;
+
+  const _WalletTransactionMonitorBridge({
+    required this.resellerId,
+    required this.agentName,
+    required this.accessCode,
+    required this.child,
+  });
+
+  @override
+  State<_WalletTransactionMonitorBridge> createState() =>
+      _WalletTransactionMonitorBridgeState();
+}
+
+class _WalletTransactionMonitorBridgeState
+    extends State<_WalletTransactionMonitorBridge>
+    with WidgetsBindingObserver {
+  static const double _feeRate = 0.02;
+  final String _apiBase = SezaBackendConfig.apiBase;
+  final Set<String> _handledKeys = <String>{};
+  StreamSubscription<WalletNotificationEvent>? _sub;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _sub = ExternalWalletAppLauncher.notificationEvents.listen(_handleEvent);
+    unawaited(_pollPending());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_pollPending());
+    }
+  }
+
+  Future<void> _pollPending() async {
+    final events = await ExternalWalletAppLauncher.pendingNotifications();
+    if (!mounted || events.isEmpty) return;
+    await ExternalWalletAppLauncher.clearPendingNotifications();
+    for (final event in events) {
+      if (!mounted) return;
+      await _handleEvent(event);
+    }
+  }
+
+  Future<void> _handleEvent(WalletNotificationEvent event) async {
+    if (_busy || !mounted) return;
+    final key = '${event.wallet.name}|${event.raw}|${event.detectedAt.minute}';
+    if (!_handledKeys.add(key)) return;
+    final label = ExternalWalletAppLauncher.walletLabel(event.wallet);
+    final amount = _extractAmount(event.raw);
+    final reference = _extractReference(event.raw);
+    await _confirmAndPrint(
+      wallet: event.wallet,
+      label: label,
+      amountHint: amount == null ? '' : amount.toStringAsFixed(0),
+      referenceHint: reference,
+      notesHint: event.raw,
+    );
+  }
+
+  Future<void> _confirmAndPrint({
+    required ExternalWalletApp wallet,
+    required String label,
+    required String amountHint,
+    required String referenceHint,
+    required String notesHint,
+  }) async {
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
+    _busy = true;
+    final amountController = TextEditingController(text: amountHint);
+    final phoneController = TextEditingController();
+    final refController = TextEditingController(text: referenceHint);
+    final notesController = TextEditingController(text: notesHint);
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Confirm $label Transaction'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: amountController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Amount HTG',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Customer phone',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: refController,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(
+                    labelText: 'Reference ID',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: notesController,
+                  minLines: 2,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Detected notification',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Save & Print'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      final amount = double.tryParse(
+        amountController.text.trim().replaceAll(',', '.'),
+      );
+      final reference = refController.text.trim();
+      if (amount == null || amount <= 0 || reference.isEmpty) {
+        _snack('Amount and reference are required.');
+        return;
+      }
+      await _saveAndPrint(
+        wallet: wallet,
+        label: label,
+        amount: amount,
+        phone: phoneController.text.trim(),
+        reference: reference,
+        notes: notesController.text.trim(),
+      );
+    } finally {
+      amountController.dispose();
+      phoneController.dispose();
+      refController.dispose();
+      notesController.dispose();
+      _busy = false;
+    }
+  }
+
+  Future<void> _saveAndPrint({
+    required ExternalWalletApp wallet,
+    required String label,
+    required double amount,
+    required String phone,
+    required String reference,
+    required String notes,
+  }) async {
+    final fee = amount * _feeRate;
+    final total = amount + fee;
+    final method = ExternalWalletAppLauncher.walletKey(wallet);
+    final payload = jsonEncode({
+      'resellerId': widget.resellerId,
+      'agentName': widget.agentName,
+      'paymentMethod': method,
+      'amountHTG': amount,
+      'customerPhone': phone,
+      'referenceId': reference,
+      'transactionType': 'external_payment',
+      'saleType': 'external_payment',
+      'notes': notes,
+      'platformFeeHTG': fee,
+      'totalChargedHTG': total,
+      'feeRate': _feeRate,
+      'source': 'wallet_notification_monitor',
+    });
+    final endpoints = <String>[
+      '/api/pos/external-payments/record',
+      '/api/reseller/external-payments',
+      '/api/ledger/external-payment',
+    ];
+
+    Map<String, dynamic>? data;
+    String? lastErr;
+    for (final ep in endpoints) {
+      final resp = await http
+          .post(
+            Uri.parse('$_apiBase$ep'),
+            headers: const {'Content-Type': 'application/json'},
+            body: payload,
+          )
+          .timeout(const Duration(seconds: 20));
+      final decoded = _decodeJson(resp.body);
+      if (resp.statusCode >= 200 &&
+          resp.statusCode < 300 &&
+          decoded['ok'] != false) {
+        data = decoded;
+        break;
+      }
+      lastErr = (decoded['error'] ?? 'HTTP ${resp.statusCode} on $ep')
+          .toString();
+    }
+    if (data == null) {
+      _snack(lastErr ?? 'Transaction was not saved.');
+      return;
+    }
+
+    final txnId = (data['txnId'] ?? data['id'] ?? reference).toString();
+    final receipt = SezaReceipt(
+      businessName: label,
+      accountLabel: 'Compte-Entreprise',
+      createdAt: DateTime.now(),
+      agentName: widget.agentName,
+      resellerId: widget.resellerId,
+      accessCode: widget.accessCode,
+      msisdn: phone.replaceAll(RegExp(r'\D'), ''),
+      operatorName: '$label Payment',
+      clientAmountHTG: amount,
+      sentAmountHTG: total,
+      receivedAmountHTG: amount,
+      txnId: txnId,
+      status: 'SUCCESS',
+    );
+    final printed = await SezaThermalPrinter.printReceipt(receipt);
+    ServiceMenuScreen.walletMonitorSummary.value = ServiceMenuScreen
+        .walletMonitorSummary
+        .value
+        .add(
+          method: label,
+          amountHtg: amount,
+          feeHtg: fee,
+          reference: reference,
+        );
+    _snack(
+      printed
+          ? '$label receipt printed.'
+          : '$label transaction saved. Printer not connected.',
+    );
+  }
+
+  Map<String, dynamic> _decodeJson(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) {
+        return decoded.map((key, value) => MapEntry(key.toString(), value));
+      }
+    } catch (_) {}
+    return const <String, dynamic>{};
+  }
+
+  double? _extractAmount(String raw) {
+    final match = RegExp(
+      r'([0-9]+(?:[,.][0-9]{1,2})?)\s*(?:HTG|GDES|GOURDES?)',
+      caseSensitive: false,
+    ).firstMatch(raw);
+    if (match == null) return null;
+    return double.tryParse(match.group(1)!.replaceAll(',', '.'));
+  }
+
+  String _extractReference(String raw) {
+    final patterns = <RegExp>[
+      RegExp(
+        r'(?:ref(?:erence)?|id|transaction)\s*[:#-]?\s*([A-Z0-9-]{5,})',
+        caseSensitive: false,
+      ),
+      RegExp(r'\b([A-Z0-9]{6,})\b'),
+    ];
+    for (final pattern in patterns) {
+      final match = pattern.firstMatch(raw.toUpperCase());
+      if (match != null) return match.group(1) ?? '';
+    }
+    return '';
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _AnimatedAddMoneyButton extends StatefulWidget {
@@ -1395,17 +1849,625 @@ class _ServiceItem {
   });
 }
 
-class _MoncashGatewayRequestInput {
-  final double amountHtg;
-  final String moncashPhone;
+class WalletMonitorSummary {
+  final int count;
+  final double salesHtg;
+  final double feesHtg;
+  final String lastMethod;
+  final String lastReference;
+  final double lastAmountHtg;
 
-  const _MoncashGatewayRequestInput({
-    required this.amountHtg,
-    required this.moncashPhone,
+  const WalletMonitorSummary({
+    this.count = 0,
+    this.salesHtg = 0,
+    this.feesHtg = 0,
+    this.lastMethod = '',
+    this.lastReference = '',
+    this.lastAmountHtg = 0,
   });
+
+  WalletMonitorSummary add({
+    required String method,
+    required double amountHtg,
+    required double feeHtg,
+    required String reference,
+  }) {
+    return WalletMonitorSummary(
+      count: count + 1,
+      salesHtg: salesHtg + amountHtg,
+      feesHtg: feesHtg + feeHtg,
+      lastMethod: method,
+      lastReference: reference,
+      lastAmountHtg: amountHtg,
+    );
+  }
 }
 
 enum _AddMoneyGateway { moncash, natcash, stripe, applePay, paypal }
+
+enum _MonCashAddMoneyAction { openApp, manualCashout }
+
+class ExternalWalletServiceScreen extends StatefulWidget {
+  final ExternalWalletApp wallet;
+  final String resellerId;
+  final String agentName;
+  final String accessCode;
+
+  const ExternalWalletServiceScreen({
+    super.key,
+    required this.wallet,
+    required this.resellerId,
+    required this.agentName,
+    required this.accessCode,
+  });
+
+  @override
+  State<ExternalWalletServiceScreen> createState() =>
+      _ExternalWalletServiceScreenState();
+}
+
+class _ExternalWalletServiceScreenState
+    extends State<ExternalWalletServiceScreen> {
+  static const double _feeRate = 0.02;
+  final String _apiBase = SezaBackendConfig.apiBase;
+
+  bool _recording = false;
+  bool _monitorEnabled = false;
+  StreamSubscription<WalletNotificationEvent>? _monitorSub;
+  final List<Map<String, dynamic>> _history = [];
+
+  String get _label => ExternalWalletAppLauncher.walletLabel(widget.wallet);
+  String get _method => ExternalWalletAppLauncher.walletKey(widget.wallet);
+  double get _salesTotal => _history.fold<double>(
+    0,
+    (sum, row) => sum + ((row['amount'] as num?)?.toDouble() ?? 0),
+  );
+  double get _feeTotal => _history.fold<double>(
+    0,
+    (sum, row) => sum + ((row['fee'] as num?)?.toDouble() ?? 0),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _initMonitor();
+  }
+
+  @override
+  void dispose() {
+    _monitorSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _initMonitor() async {
+    final enabled =
+        await ExternalWalletAppLauncher.hasNotificationMonitorPermission();
+    if (!mounted) return;
+    setState(() => _monitorEnabled = enabled);
+    _monitorSub = ExternalWalletAppLauncher.notificationEvents.listen((event) {
+      if (event.wallet != widget.wallet) return;
+      _handleDetectedTransaction(event);
+    });
+  }
+
+  Future<void> _enableMonitor() async {
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      _snack('Wallet monitoring is available on Android POS.');
+      return;
+    }
+    final enabled =
+        await ExternalWalletAppLauncher.hasNotificationMonitorPermission();
+    if (enabled) {
+      if (mounted) setState(() => _monitorEnabled = true);
+      _snack('$_label transaction monitor is active.');
+      return;
+    }
+    await ExternalWalletAppLauncher.requestNotificationMonitorPermission();
+    if (!mounted) return;
+    _snack('Enable Seza wallet transaction monitor, then return to Seza.');
+  }
+
+  Future<void> _handleDetectedTransaction(WalletNotificationEvent event) async {
+    if (!mounted || _recording) return;
+    final amount = _extractAmount(event.raw);
+    final reference = _extractReference(event.raw);
+    await _recordPayment(
+      amountHint: amount == null ? '' : amount.toStringAsFixed(0),
+      referenceHint: reference,
+      notesHint: event.raw,
+    );
+  }
+
+  Future<void> _pay() async {
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      _snack('$_label payments are available on Android POS.');
+      return;
+    }
+    try {
+      final installed = await ExternalWalletAppLauncher.isInstalled(
+        widget.wallet,
+      );
+      if (!mounted) return;
+      if (!installed) {
+        _snack('Set up $_label payments on this device first.');
+        return;
+      }
+      final opened = await ExternalWalletAppLauncher.launch(widget.wallet);
+      if (!mounted) return;
+      if (!opened) {
+        _snack('$_label payments are not ready on this device.');
+        return;
+      }
+      _snack('Complete the $_label payment, then return to Seza to record.');
+    } on PlatformException {
+      if (!mounted) return;
+      _snack('$_label payments are not ready on this device.');
+    }
+  }
+
+  Future<void> _recordPayment({
+    String amountHint = '500',
+    String phoneHint = '50936123456',
+    String referenceHint = 'TEST12345',
+    String notesHint = 'Test receipt',
+  }) async {
+    if (_recording) return;
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
+    final amountController = TextEditingController(text: amountHint);
+    final phoneController = TextEditingController(text: phoneHint);
+    final refController = TextEditingController(text: referenceHint);
+    final notesController = TextEditingController(text: notesHint);
+    var txType = 'external_payment';
+
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFFF8FAFC),
+          title: Text('Confirm $_label Transaction'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: amountController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Amount HTG',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Customer phone',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: refController,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(
+                    labelText: 'Reference ID',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: txType,
+                  decoration: const InputDecoration(
+                    labelText: 'Transaction type',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'external_payment',
+                      child: Text('External payment'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'wallet_funding',
+                      child: Text('Wallet funding'),
+                    ),
+                    DropdownMenuItem(value: 'topup', child: Text('Topup')),
+                    DropdownMenuItem(value: 'esim', child: Text('eSIM')),
+                    DropdownMenuItem(
+                      value: 'bill_payment',
+                      child: Text('Bill payment'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setDialogState(() => txType = value);
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: notesController,
+                  minLines: 2,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Notes',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Record & Print'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final amount = double.tryParse(
+      amountController.text.trim().replaceAll(',', '.'),
+    );
+    final phone = phoneController.text.trim();
+    final reference = refController.text.trim();
+    final notes = notesController.text.trim();
+    amountController.dispose();
+    phoneController.dispose();
+    refController.dispose();
+    notesController.dispose();
+
+    if (ok != true) return;
+    if (amount == null || amount <= 0 || reference.isEmpty) {
+      _snack('Amount and reference are required.');
+      return;
+    }
+
+    await _saveAndPrint(
+      amount: amount,
+      phone: phone,
+      reference: reference,
+      txType: txType,
+      notes: notes,
+    );
+  }
+
+  Future<void> _saveAndPrint({
+    required double amount,
+    required String phone,
+    required String reference,
+    required String txType,
+    required String notes,
+  }) async {
+    setState(() => _recording = true);
+    final fee = amount * _feeRate;
+    final total = amount + fee;
+    final payload = jsonEncode({
+      'resellerId': widget.resellerId,
+      'agentName': widget.agentName,
+      'paymentMethod': _method,
+      'amountHTG': amount,
+      'customerPhone': phone,
+      'referenceId': reference,
+      'transactionType': txType,
+      'saleType': txType,
+      'notes': notes,
+      'platformFeeHTG': fee,
+      'totalChargedHTG': total,
+      'feeRate': _feeRate,
+      'source': 'service_${_method}_record',
+    });
+    final endpoints = <String>[
+      '/api/pos/external-payments/record',
+      '/api/reseller/external-payments',
+      '/api/ledger/external-payment',
+    ];
+
+    Map<String, dynamic>? data;
+    String? lastErr;
+    try {
+      for (final ep in endpoints) {
+        final resp = await http
+            .post(
+              Uri.parse('$_apiBase$ep'),
+              headers: const {'Content-Type': 'application/json'},
+              body: payload,
+            )
+            .timeout(const Duration(seconds: 20));
+        final decoded = _decodeJson(resp.body);
+        if (resp.statusCode >= 200 &&
+            resp.statusCode < 300 &&
+            decoded['ok'] != false) {
+          data = decoded;
+          break;
+        }
+        lastErr = (decoded['error'] ?? 'HTTP ${resp.statusCode} on $ep')
+            .toString();
+      }
+
+      if (data == null) {
+        _snack(lastErr ?? 'Payment was not recorded.');
+        return;
+      }
+
+      final txnId = (data['txnId'] ?? data['id'] ?? reference).toString();
+      final now = DateTime.now();
+      final receipt = SezaReceipt(
+        businessName: _label,
+        accountLabel: 'Compte-Entreprise',
+        createdAt: now,
+        agentName: widget.agentName,
+        resellerId: widget.resellerId,
+        accessCode: widget.accessCode,
+        msisdn: phone.replaceAll(RegExp(r'\D'), ''),
+        operatorName: '$_label Payment',
+        clientAmountHTG: amount,
+        sentAmountHTG: total,
+        receivedAmountHTG: amount,
+        txnId: txnId,
+        status: 'SUCCESS',
+      );
+      final printed = await SezaThermalPrinter.printReceipt(receipt);
+      if (!mounted) return;
+      setState(() {
+        _history.insert(0, {
+          'txnId': txnId,
+          'amount': amount,
+          'fee': fee,
+          'total': total,
+          'phone': phone,
+          'reference': reference,
+          'createdAt': now,
+          'printed': printed,
+        });
+      });
+      _snack(
+        printed
+            ? '$_label payment recorded and receipt printed.'
+            : '$_label payment recorded. Printer not connected.',
+      );
+    } on TimeoutException {
+      _snack('Timeout recording $_label payment.');
+    } catch (_) {
+      _snack('Network error recording $_label payment.');
+    } finally {
+      if (mounted) setState(() => _recording = false);
+    }
+  }
+
+  Map<String, dynamic> _decodeJson(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) {
+        return decoded.map((key, value) => MapEntry(key.toString(), value));
+      }
+    } catch (_) {}
+    return const <String, dynamic>{};
+  }
+
+  double? _extractAmount(String raw) {
+    final match = RegExp(
+      r'([0-9]+(?:[,.][0-9]{1,2})?)\s*(?:HTG|GDES|GOURDES?)',
+      caseSensitive: false,
+    ).firstMatch(raw);
+    if (match == null) return null;
+    return double.tryParse(match.group(1)!.replaceAll(',', '.'));
+  }
+
+  String _extractReference(String raw) {
+    final patterns = <RegExp>[
+      RegExp(
+        r'(?:ref(?:erence)?|id|transaction)\s*[:#-]?\s*([A-Z0-9-]{5,})',
+        caseSensitive: false,
+      ),
+      RegExp(r'\b([A-Z0-9]{6,})\b'),
+    ];
+    for (final pattern in patterns) {
+      final match = pattern.firstMatch(raw.toUpperCase());
+      if (match != null) return match.group(1) ?? '';
+    }
+    return '';
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: ServiceMenuScreen.bg,
+      appBar: AppBar(
+        backgroundColor: ServiceMenuScreen.bg,
+        foregroundColor: ServiceMenuScreen.ink,
+        title: Text('$_label Service'),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          _serviceAssistantSection(
+            context,
+            serviceKey: _method,
+            resellerId: widget.resellerId,
+            accentColor: ServiceMenuScreen.moncashOrange,
+          ),
+          const SizedBox(height: 14),
+          _panel(
+            children: [
+              Text(
+                '$_label POS Rail',
+                style: const TextStyle(
+                  color: ServiceMenuScreen.ink,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Accept customer payment, record the wallet reference, print the Seza receipt, and monitor fee revenue.',
+                style: TextStyle(
+                  color: ServiceMenuScreen.muted,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _pay,
+                icon: const Icon(Icons.payments_rounded),
+                label: Text('Pay with $_label'),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _enableMonitor,
+                icon: Icon(
+                  _monitorEnabled
+                      ? Icons.notifications_active_rounded
+                      : Icons.notifications_none_rounded,
+                ),
+                label: Text(
+                  _monitorEnabled
+                      ? 'Transaction Monitor Active'
+                      : 'Enable Transaction Monitor',
+                ),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _recording ? null : () => _recordPayment(),
+                icon: const Icon(Icons.receipt_long_rounded),
+                label: Text(
+                  _recording ? 'Recording...' : 'Manual Record & Print',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: _metricTile(
+                  'Sales',
+                  '${_salesTotal.toStringAsFixed(0)} HTG',
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _metricTile(
+                  'Fees',
+                  '${_feeTotal.toStringAsFixed(0)} HTG',
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: _metricTile('Txns', '${_history.length}')),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _panel(
+            children: [
+              const Text(
+                'Service History',
+                style: TextStyle(
+                  color: ServiceMenuScreen.ink,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 16,
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (_history.isEmpty)
+                const Text(
+                  'No recorded payments yet.',
+                  style: TextStyle(
+                    color: ServiceMenuScreen.muted,
+                    fontWeight: FontWeight.w700,
+                  ),
+                )
+              else
+                ..._history.map(
+                  (row) => ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      '${row['reference']} • ${row['amount'].toStringAsFixed(0)} HTG',
+                      style: const TextStyle(
+                        color: ServiceMenuScreen.ink,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'Fee ${row['fee'].toStringAsFixed(0)} HTG • ${row['printed'] == true ? 'Printed' : 'Saved'}',
+                      style: const TextStyle(color: ServiceMenuScreen.muted),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _panel({required List<Widget> children}) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: ServiceMenuScreen.card,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: ServiceMenuScreen.stroke),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
+  }
+
+  Widget _metricTile(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: ServiceMenuScreen.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: ServiceMenuScreen.stroke),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              color: ServiceMenuScreen.muted,
+              fontWeight: FontWeight.w800,
+              fontSize: 11,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: ServiceMenuScreen.ink,
+              fontWeight: FontWeight.w900,
+              fontSize: 14,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class ServicePlaceholderScreen extends StatelessWidget {
   final String serviceName;

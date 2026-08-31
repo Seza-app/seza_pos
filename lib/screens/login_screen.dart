@@ -2,9 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:seza_pos/sezaos/runtime.dart';
+import 'package:seza_pos/config/seza_backend_config.dart';
+import 'package:seza_pos/session/auth_session_store.dart';
 import 'package:seza_pos/screens/app_modules.dart'
     show AppLock, FeedbackFX, ResellerTrackingService, ServiceMenuScreen;
 
@@ -19,7 +23,7 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final String apiBase = 'https://api.seza.cash';
+  static const String apiBase = SezaBackendConfig.apiBase;
   static const String _trackingAppVersion = '1.0.0';
 
   static const Color bg = Color(0xFF020617);
@@ -34,12 +38,57 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _codeController = TextEditingController();
   final _pinController = TextEditingController();
+  final _codeFocusNode = FocusNode();
+  final _pinFocusNode = FocusNode();
 
   bool _loading = false;
   bool _showPin = false;
   String? _error;
+  bool _checkingSavedSession = true;
 
   static const String _logoAsset = 'assets/seza_logo.png';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_restoreSavedSession());
+  }
+
+  Future<void> _restoreSavedSession() async {
+    final session = await AuthSessionStore.load();
+    if (!mounted) return;
+
+    if (session == null) {
+      setState(() => _checkingSavedSession = false);
+      return;
+    }
+
+    await SezaOsRuntime.instance.bindAuthenticatedSession(
+      resellerId: session.resellerId,
+      sessionToken: session.sessionToken,
+      apiBase: apiBase,
+      appVersion: _trackingAppVersion,
+      platform: ResellerTrackingService.trackingPlatform(),
+      deviceInfo: ResellerTrackingService.trackingDeviceInfo(),
+    );
+    if (!mounted) return;
+
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ServiceMenuScreen(
+          resellerId: session.resellerId,
+          agentName: session.agentName,
+          accessCode: session.accessCode,
+          token: session.token,
+          sessionToken: session.sessionToken,
+          canTransfer: session.canTransfer,
+          serviceAccess: session.serviceAccess,
+          walletBalanceHTG: session.walletBalanceHTG,
+        ),
+      ),
+    );
+  }
 
   InputDecoration _inputDeco(String hint) {
     return InputDecoration(
@@ -65,6 +114,11 @@ class _LoginScreenState extends State<LoginScreen> {
         borderSide: const BorderSide(color: Color(0xFFEF4444), width: 1.6),
       ),
     );
+  }
+
+  void _focusAndShowKeyboard(FocusNode node) {
+    FocusScope.of(context).requestFocus(node);
+    SystemChannels.textInput.invokeMethod<void>('TextInput.show');
   }
 
   Widget _cardShell({required Widget child}) {
@@ -181,6 +235,28 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       await AppLock.ensurePinSet(pin);
+      await SezaOsRuntime.instance.provisionAdminPinIfMissing(pin);
+      await AuthSessionStore.save(
+        AuthSession(
+          resellerId: resellerId,
+          agentName: agentName,
+          accessCode: accessCode,
+          token: token,
+          sessionToken: sessionToken.isNotEmpty ? sessionToken : token,
+          canTransfer: canTransfer,
+          serviceAccess: serviceAccess,
+          walletBalanceHTG: walletBalanceHTG,
+        ),
+      );
+
+      await SezaOsRuntime.instance.bindAuthenticatedSession(
+        resellerId: resellerId,
+        sessionToken: sessionToken.isNotEmpty ? sessionToken : token,
+        apiBase: apiBase,
+        appVersion: _trackingAppVersion,
+        platform: platform,
+        deviceInfo: deviceInfo,
+      );
 
       if (!mounted) return;
 
@@ -228,6 +304,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    _codeFocusNode.dispose();
+    _pinFocusNode.dispose();
     _codeController.dispose();
     _pinController.dispose();
     super.dispose();
@@ -330,6 +408,11 @@ class _LoginScreenState extends State<LoginScreen> {
         'canCarnetPlus',
         'can_carnet_plus',
       ], fallback: false),
+      'kanbizz': _pickBool(data, nested, const [
+        'kanbizz',
+        'canKanbizz',
+        'can_kanbizz',
+      ], fallback: false),
       'natcash': _pickBool(data, nested, const [
         'natcash',
         'canNatcash',
@@ -344,6 +427,11 @@ class _LoginScreenState extends State<LoginScreen> {
         'boutik',
         'canBoutik',
         'can_boutik',
+      ], fallback: true),
+      'wooliber': _pickBool(data, nested, const [
+        'wooliber',
+        'canWooliber',
+        'can_wooliber',
       ], fallback: true),
       'ria': _pickBool(data, nested, const [
         'ria',
@@ -363,6 +451,19 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_checkingSavedSession) {
+      return const Scaffold(
+        backgroundColor: bg,
+        body: Center(
+          child: SizedBox(
+            width: 26,
+            height: 26,
+            child: CircularProgressIndicator(strokeWidth: 2.5, color: primary),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: bg,
       body: SafeArea(
@@ -423,17 +524,16 @@ class _LoginScreenState extends State<LoginScreen> {
                                 child: Image.asset(
                                   _logoAsset,
                                   fit: BoxFit.cover,
-                                  errorBuilder:
-                                      (context, error, stackTrace) =>
-                                          const Center(
-                                    child: Text(
-                                      'S',
-                                      style: TextStyle(
-                                        color: Color(0xFF10A5FF),
-                                        fontWeight: FontWeight.w900,
+                                  errorBuilder: (context, error, stackTrace) =>
+                                      const Center(
+                                        child: Text(
+                                          'S',
+                                          style: TextStyle(
+                                            color: Color(0xFF10A5FF),
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
                                       ),
-                                    ),
-                                  ),
                                 ),
                               ),
                             ),
@@ -471,7 +571,13 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         const SizedBox(height: 8),
                         TextFormField(
+                          key: const ValueKey('login_access_code_field'),
                           controller: _codeController,
+                          focusNode: _codeFocusNode,
+                          autofocus: true,
+                          enabled: !_loading,
+                          keyboardType: TextInputType.text,
+                          autofillHints: const [AutofillHints.username],
                           style: const TextStyle(
                             color: ink,
                             fontWeight: FontWeight.w800,
@@ -479,6 +585,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           decoration: _inputDeco('Seza-000 Port Au Prince'),
                           textInputAction: TextInputAction.next,
+                          onTap: () => _focusAndShowKeyboard(_codeFocusNode),
+                          onFieldSubmitted: (_) => _pinFocusNode.requestFocus(),
                           validator: (v) {
                             if (v == null || v.trim().isEmpty) {
                               return 'Obligatoire';
@@ -498,7 +606,12 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         const SizedBox(height: 8),
                         TextFormField(
+                          key: const ValueKey('login_pin_field'),
                           controller: _pinController,
+                          focusNode: _pinFocusNode,
+                          enabled: !_loading,
+                          keyboardType: TextInputType.visiblePassword,
+                          autofillHints: const [AutofillHints.password],
                           obscureText: !_showPin,
                           style: const TextStyle(
                             color: ink,
@@ -521,6 +634,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ),
                           textInputAction: TextInputAction.done,
+                          onTap: () => _focusAndShowKeyboard(_pinFocusNode),
                           onFieldSubmitted: (_) => _loading ? null : _login(),
                           validator: (v) {
                             if (v == null || v.trim().isEmpty) {

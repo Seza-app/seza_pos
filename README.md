@@ -1,7 +1,9 @@
-# Seza POS
+# Seza products
 
 This repository contains:
-- A Flutter POS app
+- A Flutter Sezarea consumer app (the default build)
+- A separate SezaPay merchant/reseller POS selected explicitly with
+  `SEZA_PRODUCT=sezapay`
 - A Node.js electronic receipts API
 - Standalone web utility pages
 
@@ -13,6 +15,7 @@ seza_pos/
   lib/                                               # Flutter Dart source
   assets/                                            # Flutter assets
   backend/
+    payment-platform/                                  # National payment orchestration foundation
     receipts-api/                                    # Node receipts API
     legacy/                                          # Legacy PHP page(s)
   scripts/                                           # Utility shell scripts
@@ -30,6 +33,19 @@ flutter pub get
 flutter run
 ```
 
+SezaPay merchant POS:
+
+```bash
+flutter run --dart-define=SEZA_PRODUCT=sezapay
+```
+
+Web/PWA product builds:
+
+```bash
+./tool/build_web_product.sh sezapay
+./tool/build_web_product.sh sezarea
+```
+
 Receipts API:
 
 ```bash
@@ -39,3 +55,5 @@ npm run receipts:api
 
 API details:
 - `backend/receipts-api/README.md`
+- `docs/SEZAPAY_NATIONAL_PAYMENT_INFRASTRUCTURE.md`
+- `docs/PRODUCT_ARCHITECTURE.md`

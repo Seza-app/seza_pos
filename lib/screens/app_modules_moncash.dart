@@ -3,11 +3,13 @@ part of 'app_modules.dart';
 class MoncashPosScreen extends StatefulWidget {
   final String resellerId;
   final String agentName;
+  final String sessionToken;
 
   const MoncashPosScreen({
     super.key,
     required this.resellerId,
     required this.agentName,
+    this.sessionToken = '',
   });
 
   @override
@@ -25,7 +27,7 @@ class _MoncashPosScreenState extends State<MoncashPosScreen> {
   static const Color successGreen = Color(0xFF16A34A);
   static const Color dangerRed = Color(0xFFDC2626);
 
-  final String _apiBase = "https://api.seza.cash";
+  final String _apiBase = SezaBackendConfig.apiBase;
   final _loginPhoneController = TextEditingController();
   final _loginPinController = TextEditingController();
 
@@ -386,6 +388,7 @@ class _MoncashPosScreenState extends State<MoncashPosScreen> {
         builder: (_) => MoncashDepotScreen(
           resellerId: widget.resellerId,
           agentName: widget.agentName,
+          sessionToken: widget.sessionToken,
         ),
       ),
     );
@@ -411,21 +414,6 @@ class _MoncashPosScreenState extends State<MoncashPosScreen> {
     );
   }
 
-  Future<void> _openServiceAssistantChat() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => SezaServiceAssistantScreen(
-          resellerId: widget.resellerId,
-          serviceKey: 'moncash',
-          title: 'MonCash Assistant',
-          subtitle: 'Ask about today\'s MonCash sales and transactions.',
-          accentColor: sezaAssistantAccent,
-        ),
-      ),
-    );
-  }
-
   Future<void> _openRetraitPage() async {
     await Navigator.push(
       context,
@@ -433,6 +421,7 @@ class _MoncashPosScreenState extends State<MoncashPosScreen> {
         builder: (_) => MoncashRetraitScreen(
           resellerId: widget.resellerId,
           agentName: widget.agentName,
+          sessionToken: widget.sessionToken,
         ),
       ),
     );
@@ -1305,27 +1294,6 @@ class _MoncashPosScreenState extends State<MoncashPosScreen> {
           ),
           actions: [
             IconButton(
-              onPressed: _openServiceAssistantChat,
-              icon: CircleAvatar(
-                radius: 14,
-                backgroundColor: sezaAssistantAccent.withValues(alpha: 0.15),
-                child: ClipOval(
-                  child: Image.asset(
-                    _agentAvatarAsset,
-                    width: 20,
-                    height: 20,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const Icon(
-                      Icons.support_agent_rounded,
-                      color: sezaAssistantAccent,
-                      size: 18,
-                    ),
-                  ),
-                ),
-              ),
-              tooltip: 'Talk to chat',
-            ),
-            IconButton(
               onPressed: _openProfilePage,
               icon: const Icon(Icons.account_circle_rounded),
               tooltip: 'Profile',
@@ -1929,7 +1897,7 @@ class _MoncashSendMoneyScreenState extends State<MoncashSendMoneyScreen> {
   static const Color dangerRed = Color(0xFFDC2626);
   static const Color warningAmber = Color(0xFFD97706);
 
-  final String _apiBase = 'https://api.seza.cash';
+  final String _apiBase = SezaBackendConfig.apiBase;
   final _phoneController = TextEditingController();
   final _amountController = TextEditingController();
 
@@ -1987,6 +1955,8 @@ class _MoncashSendMoneyScreenState extends State<MoncashSendMoneyScreen> {
   }
 
   Future<void> _submit() async {
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
     final amount = double.tryParse(
       _amountController.text.trim().replaceAll(',', '.'),
     );
@@ -2299,7 +2269,7 @@ class _MoncashMerchantPaymentScreenState
   static const Color dangerRed = Color(0xFFDC2626);
   static const Color warningAmber = Color(0xFFD97706);
 
-  final String _apiBase = 'https://api.seza.cash';
+  final String _apiBase = SezaBackendConfig.apiBase;
   final _amountController = TextEditingController();
 
   bool _loadingPay = false;
@@ -2309,6 +2279,12 @@ class _MoncashMerchantPaymentScreenState
   Color _statusColor = muted;
   String? _reference;
   String? _qrPayload;
+  String? _paymentIdempotencyKey;
+  String? _journalTransactionId;
+  int? _journalAmountMinor;
+  bool _journalCreated = false;
+  bool _journalSubmitted = false;
+  bool _journalApproved = false;
 
   @override
   void dispose() {
@@ -2355,33 +2331,11 @@ class _MoncashMerchantPaymentScreenState
     }.contains(status);
   }
 
-  void _generateQr() {
-    final amount = double.tryParse(
-      _amountController.text.trim().replaceAll(',', '.'),
-    );
-    if (amount == null || amount <= 0) {
-      setState(() {
-        _status = 'Amount invalid.';
-        _statusColor = dangerRed;
-      });
-      return;
-    }
-
-    final payload = jsonEncode({
-      'type': 'moncash_merchant_payment',
-      'resellerId': widget.resellerId,
-      'agentName': widget.agentName,
-      'amountHTG': amount,
-      'ts': DateTime.now().toIso8601String(),
-    });
-    setState(() {
-      _qrPayload = payload;
-      _status = 'Payment request QR generated.';
-      _statusColor = actionBlue;
-    });
-  }
+  Future<void> _generateQr() => _requestPayment();
 
   Future<void> _requestPayment() async {
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
     final amount = double.tryParse(
       _amountController.text.trim().replaceAll(',', '.'),
     );
@@ -2398,12 +2352,17 @@ class _MoncashMerchantPaymentScreenState
       _status = null;
     });
 
+    _paymentIdempotencyKey ??= SezaApiClient.newIdempotencyKey();
+    final amountMinor = (amount * 100).round();
+    _journalTransactionId ??= _paymentIdempotencyKey;
+    _journalAmountMinor ??= amountMinor;
     final payload = jsonEncode({
       'amountHTG': amount,
       'moncashPhone': '',
       'agentName': widget.agentName,
       'resellerId': widget.resellerId,
       'saleType': 'merchant_payment',
+      'idempotencyKey': _paymentIdempotencyKey,
     });
 
     final endpoints = <String>[
@@ -2414,6 +2373,15 @@ class _MoncashMerchantPaymentScreenState
     ];
 
     try {
+      if (!_journalCreated) {
+        await SezaOsRuntime.instance.recordCreated(
+          transactionId: _journalTransactionId!,
+          idempotencyKey: _paymentIdempotencyKey!,
+          amountMinor: amountMinor,
+          rail: 'moncash',
+        );
+        _journalCreated = true;
+      }
       Map<String, dynamic>? data;
       String? lastErr;
       for (final ep in endpoints) {
@@ -2421,7 +2389,10 @@ class _MoncashMerchantPaymentScreenState
         final resp = await http
             .post(
               uri,
-              headers: {'Content-Type': 'application/json'},
+              headers: {
+                'Content-Type': 'application/json',
+                'Idempotency-Key': _paymentIdempotencyKey!,
+              },
               body: payload,
             )
             .timeout(const Duration(seconds: 25));
@@ -2445,32 +2416,34 @@ class _MoncashMerchantPaymentScreenState
         return;
       }
 
-      final ref = (data['reference'] ?? '').toString().trim();
+      final ref =
+          (data['reference'] ?? data['orderId'] ?? data['order_id'] ?? '')
+              .toString()
+              .trim();
       final redirectUrl = (data['redirectUrl'] ?? '').toString().trim();
       final uri = Uri.tryParse(redirectUrl);
-      if (uri == null) {
+      if (uri == null || ref.isEmpty) {
         setState(() {
-          _status = 'Invalid redirect URL.';
+          _status = 'MonCash response is missing a checkout URL or order ref.';
           _statusColor = dangerRed;
         });
         return;
       }
-
-      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!mounted) return;
-      if (!opened) {
-        setState(() {
-          _status = 'Unable to open MonCash payment page.';
-          _statusColor = dangerRed;
-        });
-        return;
+      if (!_journalSubmitted) {
+        await SezaOsRuntime.instance.recordSubmitted(
+          transactionId: _journalTransactionId!,
+          idempotencyKey: _paymentIdempotencyKey!,
+          amountMinor: _journalAmountMinor!,
+          rail: 'moncash',
+          providerReference: ref,
+        );
+        _journalSubmitted = true;
       }
 
       setState(() {
-        _reference = ref.isEmpty ? null : ref;
-        _status = ref.isEmpty
-            ? 'Payment request sent.'
-            : 'Payment request sent. Ref: $ref';
+        _reference = ref;
+        _qrPayload = uri.toString();
+        _status = 'Dynamic MonCash QR ready. Ref: $ref';
         _statusColor = actionBlue;
       });
     } on TimeoutException {
@@ -2544,14 +2517,65 @@ class _MoncashMerchantPaymentScreenState
       );
 
       if (_isSuccessStatus(st)) {
+        if (!_journalApproved) {
+          try {
+            await SezaOsRuntime.instance.recordApproved(
+              transactionId: _journalTransactionId!,
+              idempotencyKey: _paymentIdempotencyKey!,
+              amountMinor: _journalAmountMinor!,
+              rail: 'moncash',
+              providerReference: ref,
+            );
+            _journalApproved = true;
+          } on ReadinessBlockedException {
+            if (!mounted) return;
+            setState(() {
+              _status =
+                  'MonCash confirmed payment, but local approval is blocked. '
+                  'Contact support.';
+              _statusColor = dangerRed;
+            });
+            return;
+          }
+        }
         setState(() {
           _status = 'Payment successful.';
           _statusColor = successGreen;
+          _qrPayload = null;
+          _paymentIdempotencyKey = null;
+          _journalTransactionId = null;
+          _journalAmountMinor = null;
+          _journalCreated = false;
+          _journalSubmitted = false;
+          _journalApproved = false;
         });
       } else if (_isFailedStatus(st)) {
+        if (_journalTransactionId != null &&
+            _paymentIdempotencyKey != null &&
+            _journalAmountMinor != null) {
+          try {
+            await SezaOsRuntime.instance.recordTerminalOutcome(
+              transactionId: _journalTransactionId!,
+              idempotencyKey: _paymentIdempotencyKey!,
+              amountMinor: _journalAmountMinor!,
+              rail: 'moncash',
+              providerReference: ref,
+              cancelled: st == 'CANCELLED' || st == 'CANCELED',
+            );
+          } catch (_) {
+            // Keep the unresolved journal entry for support reconciliation.
+          }
+        }
         setState(() {
           _status = 'Payment failed ($st).';
           _statusColor = dangerRed;
+          _qrPayload = null;
+          _paymentIdempotencyKey = null;
+          _journalTransactionId = null;
+          _journalAmountMinor = null;
+          _journalCreated = false;
+          _journalSubmitted = false;
+          _journalApproved = false;
         });
       } else {
         setState(() {
@@ -2570,6 +2594,17 @@ class _MoncashMerchantPaymentScreenState
     }
   }
 
+  Future<void> _openMerchantCheckoutOnDevice() async {
+    final uri = Uri.tryParse(_qrPayload ?? '');
+    if (uri == null) return;
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!mounted || opened) return;
+    setState(() {
+      _status = 'Unable to open MonCash on this device.';
+      _statusColor = dangerRed;
+    });
+  }
+
   Future<void> _rejectPaymentReference() async {
     final ref = (_reference ?? '').trim();
     if (ref.isEmpty) return;
@@ -2582,12 +2617,35 @@ class _MoncashMerchantPaymentScreenState
     } catch (_) {
       // Keep local reject state even if endpoint is unreachable.
     } finally {
+      if (_journalTransactionId != null &&
+          _paymentIdempotencyKey != null &&
+          _journalAmountMinor != null) {
+        try {
+          await SezaOsRuntime.instance.recordTerminalOutcome(
+            transactionId: _journalTransactionId!,
+            idempotencyKey: _paymentIdempotencyKey!,
+            amountMinor: _journalAmountMinor!,
+            rail: 'moncash',
+            providerReference: ref,
+            cancelled: true,
+          );
+        } catch (_) {
+          // Keep the unresolved journal entry for support reconciliation.
+        }
+      }
       if (mounted) {
         setState(() {
           _reference = null;
+          _qrPayload = null;
           _status = 'Payment rejected.';
           _statusColor = dangerRed;
           _rejectingPayment = false;
+          _paymentIdempotencyKey = null;
+          _journalTransactionId = null;
+          _journalAmountMinor = null;
+          _journalCreated = false;
+          _journalSubmitted = false;
+          _journalApproved = false;
         });
       }
     }
@@ -2713,31 +2771,10 @@ class _MoncashMerchantPaymentScreenState
                     runSpacing: 8,
                     children: [
                       OutlinedButton.icon(
-                        onPressed: _generateQr,
+                        onPressed: _loadingPay ? null : _generateQr,
                         icon: const Icon(Icons.qr_code_rounded),
                         label: const Text(
-                          'Generate QR',
-                          style: TextStyle(fontWeight: FontWeight.w900),
-                        ),
-                      ),
-                      ElevatedButton.icon(
-                        onPressed: _loadingPay ? null : _requestPayment,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: actionBlue,
-                          foregroundColor: Colors.white,
-                        ),
-                        icon: _loadingPay
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.1,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.payment_rounded),
-                        label: const Text(
-                          'Request Payment',
+                          'Generate dynamic QR',
                           style: TextStyle(fontWeight: FontWeight.w900),
                         ),
                       ),
@@ -2812,6 +2849,19 @@ class _MoncashMerchantPaymentScreenState
                               fontWeight: FontWeight.w800,
                             ),
                           ),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: _openMerchantCheckoutOnDevice,
+                            icon: const Icon(Icons.open_in_new_rounded),
+                            label: const Text('Open on this device'),
+                          ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'Receipt is available only after MonCash confirms '
+                            'the payment.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: muted, fontSize: 11),
+                          ),
                         ],
                       ),
                     ),
@@ -2862,7 +2912,7 @@ class _MoncashBalanceScreenState extends State<MoncashBalanceScreen> {
   static const Color muted = Color(0xFF64748B);
   static const Color successGreen = Color(0xFF16A34A);
 
-  final String _apiBase = 'https://api.seza.cash';
+  final String _apiBase = SezaBackendConfig.apiBase;
   double _balanceHTG = 0;
   double _commissionHTG = 0;
   DateTime? _lastUpdate;
@@ -3098,11 +3148,13 @@ class _MoncashBalanceScreenState extends State<MoncashBalanceScreen> {
 class MoncashDepotScreen extends StatefulWidget {
   final String resellerId;
   final String agentName;
+  final String sessionToken;
 
   const MoncashDepotScreen({
     super.key,
     required this.resellerId,
     required this.agentName,
+    this.sessionToken = '',
   });
 
   @override
@@ -3119,7 +3171,21 @@ class _MoncashDepotScreenState extends State<MoncashDepotScreen> {
   static const Color moncashOrange = Color(0xFFD8182B);
   static const Color orange2 = Color(0xFFEF4444);
 
-  final String apiBase = "https://api.seza.cash";
+  final String apiBase = SezaBackendConfig.apiBase;
+
+  late final SezaApiClient _api = SezaApiClient(
+    baseUrl: apiBase,
+    sessionToken: widget.sessionToken,
+    resellerId: widget.resellerId,
+    defaultTimeout: const Duration(seconds: 25),
+  );
+  String? _paymentIdempotencyKey;
+  String? _journalTransactionId;
+  int? _journalAmountMinor;
+  String? _checkoutUrl;
+  bool _journalCreated = false;
+  bool _journalSubmitted = false;
+  bool _journalApproved = false;
 
   final _amountController = TextEditingController();
   final _phoneController = TextEditingController();
@@ -3419,18 +3485,34 @@ class _MoncashDepotScreenState extends State<MoncashDepotScreen> {
       });
       return;
     }
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
 
     setState(() {
       _loadingPay = true;
       _status = null;
     });
     try {
-      final payload = jsonEncode({
+      _paymentIdempotencyKey ??= SezaApiClient.newIdempotencyKey();
+      final amountMinor = (amount * 100).round();
+      _journalTransactionId ??= _paymentIdempotencyKey;
+      _journalAmountMinor ??= amountMinor;
+      if (!_journalCreated) {
+        await SezaOsRuntime.instance.recordCreated(
+          transactionId: _journalTransactionId!,
+          idempotencyKey: _paymentIdempotencyKey!,
+          amountMinor: amountMinor,
+          rail: 'moncash',
+        );
+        _journalCreated = true;
+      }
+      final payload = <String, dynamic>{
         "amountHTG": amount,
         "moncashPhone": phone,
         "agentName": widget.agentName,
         "resellerId": widget.resellerId,
-      });
+        "idempotencyKey": _paymentIdempotencyKey,
+      };
       final endpoints = <String>[
         "/api/reseller/wallet/moncash-request",
         "/api/pos/wallet/moncash-request",
@@ -3439,25 +3521,19 @@ class _MoncashDepotScreenState extends State<MoncashDepotScreen> {
       ];
       Map<String, dynamic>? data;
       String? lastErr;
-      for (final ep in endpoints) {
-        final uri = Uri.parse("$apiBase$ep");
-        final resp = await http
-            .post(
-              uri,
-              headers: {"Content-Type": "application/json"},
-              body: payload,
-            )
-            .timeout(const Duration(seconds: 25));
-        final decoded = await _readJson(resp);
-        if (resp.statusCode == 200 &&
-            decoded["ok"] == true &&
-            decoded["redirectUrl"] != null) {
-          data = decoded;
-          break;
-        }
-        lastErr = _humanizeMoncashError(
-          (decoded["error"] ?? "HTTP ${resp.statusCode} sur $ep").toString(),
+      try {
+        final result = await _api.postOnce(
+          endpoints: endpoints,
+          body: payload,
+          idempotencyKey: _paymentIdempotencyKey!,
         );
+        if (result.body["redirectUrl"] != null) {
+          data = result.body;
+        } else {
+          lastErr = "Réponse MonCash sans redirectUrl.";
+        }
+      } on SezaApiException catch (e) {
+        lastErr = _humanizeMoncashError(e.message);
       }
       if (!mounted) return;
       if (data == null) {
@@ -3472,10 +3548,28 @@ class _MoncashDepotScreenState extends State<MoncashDepotScreen> {
       _netHTG = (data["netCreditHTG"] as num?)?.toDouble() ?? _netHTG;
       _feePercent = (data["feePercent"] as num?)?.toDouble() ?? _feePercent;
       _minFeeHTG = (data["minFeeHTG"] as num?)?.toDouble() ?? _minFeeHTG;
-      _reference = (data["reference"] ?? "").toString().trim();
-      if ((_reference ?? "").isNotEmpty) {
-        _startStatusPolling(_reference!);
+      _reference =
+          (data["reference"] ?? data["orderId"] ?? data["order_id"] ?? "")
+              .toString()
+              .trim();
+      if ((_reference ?? "").isEmpty) {
+        setState(() {
+          _status = "Réponse MonCash sans référence de commande.";
+          _statusOk = false;
+        });
+        return;
       }
+      if (!_journalSubmitted) {
+        await SezaOsRuntime.instance.recordSubmitted(
+          transactionId: _journalTransactionId!,
+          idempotencyKey: _paymentIdempotencyKey!,
+          amountMinor: _journalAmountMinor!,
+          rail: 'moncash',
+          providerReference: _reference!,
+        );
+        _journalSubmitted = true;
+      }
+      _startStatusPolling(_reference!);
 
       final link = Uri.tryParse(data["redirectUrl"].toString());
       if (link == null) {
@@ -3486,22 +3580,11 @@ class _MoncashDepotScreenState extends State<MoncashDepotScreen> {
         return;
       }
 
-      final opened = await launchUrl(
-        link,
-        mode: LaunchMode.externalApplication,
-      );
-      if (!mounted) return;
-      if (!opened) {
-        setState(() {
-          _status = "Impossible d’ouvrir MonCash automatiquement.";
-          _statusOk = false;
-        });
-        return;
-      }
       setState(() {
+        _checkoutUrl = link.toString();
         _status = _reference == null || _reference!.isEmpty
-            ? "Redirection MonCash ouverte."
-            : "Redirection MonCash ouverte. Réf: $_reference";
+            ? "Scannez le QR pour autoriser dans MonCash."
+            : "QR MonCash prêt. Réf: $_reference";
         _statusOk = true;
       });
     } on TimeoutException {
@@ -3575,15 +3658,59 @@ class _MoncashDepotScreenState extends State<MoncashDepotScreen> {
             data["verifyState"],
       );
       if (_isConfirmedStatus(st)) {
+        if (!_journalApproved) {
+          try {
+            await SezaOsRuntime.instance.recordApproved(
+              transactionId: _journalTransactionId!,
+              idempotencyKey: _paymentIdempotencyKey!,
+              amountMinor: _journalAmountMinor!,
+              rail: 'moncash',
+              providerReference: ref,
+            );
+            _journalApproved = true;
+          } on ReadinessBlockedException {
+            if (!mounted) return;
+            setState(() {
+              _status =
+                  "Paiement confirmé par MonCash, mais validation locale "
+                  "bloquée. Contactez le support.";
+              _statusOk = false;
+            });
+            return;
+          }
+        }
         _stopStatusPolling();
         setState(() {
           _status = "Dépôt MonCash confirmé. Wallet client crédité.";
           _statusOk = true;
+          _checkoutUrl = null;
+          _paymentIdempotencyKey = null;
+          _journalTransactionId = null;
+          _journalAmountMinor = null;
+          _journalCreated = false;
+          _journalSubmitted = false;
+          _journalApproved = false;
         });
         return;
       }
       if (_isFailedStatus(st)) {
         _stopStatusPolling();
+        if (_journalTransactionId != null &&
+            _paymentIdempotencyKey != null &&
+            _journalAmountMinor != null) {
+          try {
+            await SezaOsRuntime.instance.recordTerminalOutcome(
+              transactionId: _journalTransactionId!,
+              idempotencyKey: _paymentIdempotencyKey!,
+              amountMinor: _journalAmountMinor!,
+              rail: 'moncash',
+              providerReference: ref,
+              cancelled: st == "CANCELLED" || st == "CANCELED",
+            );
+          } catch (_) {
+            // Keep the unresolved journal entry for support reconciliation.
+          }
+        }
         if (!silent) {
           setState(() {
             _status = st == "REJECTED"
@@ -3592,6 +3719,13 @@ class _MoncashDepotScreenState extends State<MoncashDepotScreen> {
                 ? "Paiement MonCash annulé."
                 : "Paiement MonCash échoué ($st).";
             _statusOk = false;
+            _checkoutUrl = null;
+            _paymentIdempotencyKey = null;
+            _journalTransactionId = null;
+            _journalAmountMinor = null;
+            _journalCreated = false;
+            _journalSubmitted = false;
+            _journalApproved = false;
           });
         }
         return;
@@ -3632,16 +3766,50 @@ class _MoncashDepotScreenState extends State<MoncashDepotScreen> {
     } catch (_) {
       // Keep local reject state even if cancel endpoint is unreachable.
     } finally {
+      if (_journalTransactionId != null &&
+          _paymentIdempotencyKey != null &&
+          _journalAmountMinor != null) {
+        try {
+          await SezaOsRuntime.instance.recordTerminalOutcome(
+            transactionId: _journalTransactionId!,
+            idempotencyKey: _paymentIdempotencyKey!,
+            amountMinor: _journalAmountMinor!,
+            rail: 'moncash',
+            providerReference: ref,
+            cancelled: true,
+          );
+        } catch (_) {
+          // Keep the unresolved journal entry for support reconciliation.
+        }
+      }
       _stopStatusPolling();
       if (mounted) {
         setState(() {
           _reference = null;
           _status = "Paiement MonCash rejeté.";
           _statusOk = false;
+          _checkoutUrl = null;
           _rejectingStatus = false;
+          _paymentIdempotencyKey = null;
+          _journalTransactionId = null;
+          _journalAmountMinor = null;
+          _journalCreated = false;
+          _journalSubmitted = false;
+          _journalApproved = false;
         });
       }
     }
+  }
+
+  Future<void> _openCheckoutOnDevice() async {
+    final link = Uri.tryParse(_checkoutUrl ?? '');
+    if (link == null) return;
+    final opened = await launchUrl(link, mode: LaunchMode.externalApplication);
+    if (!mounted || opened) return;
+    setState(() {
+      _status = "Impossible d’ouvrir MonCash sur cet appareil.";
+      _statusOk = false;
+    });
   }
 
   Future<void> _confirmRejectAndExit() async {
@@ -3877,6 +4045,61 @@ class _MoncashDepotScreenState extends State<MoncashDepotScreen> {
                       ),
                     ),
                   ],
+                  if ((_checkoutUrl ?? "").isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: stroke),
+                      ),
+                      child: Column(
+                        children: [
+                          const Text(
+                            "Scannez avec le téléphone du client",
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: ink,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 16,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          QrImageView(
+                            data: _checkoutUrl!,
+                            version: QrVersions.auto,
+                            size: 230,
+                            backgroundColor: Colors.white,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            "Référence: ${_reference ?? '—'}",
+                            style: const TextStyle(
+                              color: muted,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: _openCheckoutOnDevice,
+                            icon: const Icon(Icons.open_in_new_rounded),
+                            label: const Text(
+                              "Ouvrir MonCash sur cet appareil",
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            "Le reçu devient disponible seulement après "
+                            "confirmation MonCash.",
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: muted, fontSize: 11),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   if ((_reference ?? "").trim().isNotEmpty) ...[
                     const SizedBox(height: 10),
                     Align(
@@ -3963,11 +4186,23 @@ class _MoncashDepotScreenState extends State<MoncashDepotScreen> {
 class MoncashRetraitScreen extends StatefulWidget {
   final String resellerId;
   final String agentName;
+  final String sessionToken;
+  final String? initialMode;
+  final String? initialPhone;
+  final bool lockMode;
+  final bool lockPhone;
+  final String sourceLabel;
 
   const MoncashRetraitScreen({
     super.key,
     required this.resellerId,
     required this.agentName,
+    this.sessionToken = '',
+    this.initialMode,
+    this.initialPhone,
+    this.lockMode = false,
+    this.lockPhone = false,
+    this.sourceLabel = "MonCash",
   });
 
   @override
@@ -3983,7 +4218,15 @@ class _MoncashRetraitScreenState extends State<MoncashRetraitScreen> {
   static const Color moncashOrange = Color(0xFFD8182B);
   static const Color orange2 = Color(0xFFEF4444);
 
-  final String apiBase = "https://api.seza.cash";
+  final String apiBase = SezaBackendConfig.apiBase;
+
+  late final SezaApiClient _api = SezaApiClient(
+    baseUrl: apiBase,
+    sessionToken: widget.sessionToken,
+    resellerId: widget.resellerId,
+    defaultTimeout: const Duration(seconds: 25),
+  );
+  String? _cashoutIdempotencyKey;
 
   final _amountController = TextEditingController();
   final _feeController = TextEditingController(text: "0");
@@ -4008,9 +4251,27 @@ class _MoncashRetraitScreenState extends State<MoncashRetraitScreen> {
   bool _statusMetaLoading = false;
   String? _statusMetaError;
 
+  String _normalizePhone(String raw) {
+    var digits = raw.trim().replaceAll(RegExp(r"\D"), "");
+    if (digits.length == 8) digits = "509$digits";
+    return digits;
+  }
+
+  bool get _lockedManualCashout =>
+      widget.lockMode && widget.initialMode == "manual";
+
+  bool get _phoneLocked => widget.lockPhone && _phoneController.text.isNotEmpty;
+
   @override
   void initState() {
     super.initState();
+    if (widget.initialMode == "manual") {
+      _cashoutMode = "manual";
+    }
+    final initialPhone = _normalizePhone(widget.initialPhone ?? "");
+    if (initialPhone.isNotEmpty) {
+      _phoneController.text = initialPhone;
+    }
     _loadAccountStatus();
   }
 
@@ -4117,10 +4378,18 @@ class _MoncashRetraitScreenState extends State<MoncashRetraitScreen> {
         .toLowerCase();
     final env = (data["env"] ?? "—").toString().trim();
     final source = (data["source"] ?? "—").toString().trim();
+    final merchantPhone = _normalizePhone(
+      (data["merchantPhone"] ?? data["moncashPhone"] ?? "").toString(),
+    );
     final accountConfigured = data["configured"] == true;
     final payoutConfigured = data["payoutConfigured"] == true;
 
     setState(() {
+      if (widget.lockPhone &&
+          _phoneController.text.trim().isEmpty &&
+          merchantPhone.isNotEmpty) {
+        _phoneController.text = merchantPhone;
+      }
       _accountConfigured = accountConfigured;
       _payoutConfigured = payoutConfigured;
       _backendPayoutMode = backendMode.isEmpty ? "—" : backendMode;
@@ -4129,9 +4398,15 @@ class _MoncashRetraitScreenState extends State<MoncashRetraitScreen> {
       _statusMetaError = null;
       _statusMetaLoading = false;
 
-      if (_backendPayoutMode == "manual_only") _cashoutMode = "manual";
-      if (_backendPayoutMode == "api_only") _cashoutMode = "api";
-      if (!_payoutConfigured && _cashoutMode == "api") _cashoutMode = "manual";
+      if (_lockedManualCashout) {
+        _cashoutMode = "manual";
+      } else {
+        if (_backendPayoutMode == "manual_only") _cashoutMode = "manual";
+        if (_backendPayoutMode == "api_only") _cashoutMode = "api";
+        if (!_payoutConfigured && _cashoutMode == "api") {
+          _cashoutMode = "manual";
+        }
+      }
     });
   }
 
@@ -4328,6 +4603,8 @@ class _MoncashRetraitScreenState extends State<MoncashRetraitScreen> {
   }
 
   Future<void> _submit() async {
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
     final amount = double.tryParse(
       _amountController.text.trim().replaceAll(",", "."),
     );
@@ -4388,52 +4665,43 @@ class _MoncashRetraitScreenState extends State<MoncashRetraitScreen> {
         "customerName": _nameController.text.trim(),
         "notes": _notesController.text.trim(),
         "mode": _cashoutMode,
+        "source": widget.sourceLabel,
+        "sourceLocked": _lockedManualCashout,
       };
       if (otp.isNotEmpty) {
         payload["customerOtp"] = otp;
         payload["otp"] = otp;
       }
 
+      _cashoutIdempotencyKey ??= SezaApiClient.newIdempotencyKey();
+      payload["idempotencyKey"] = _cashoutIdempotencyKey;
+
       final endpoints = <String>[
         "/api/pos/moncash/cashout",
         "/api/reseller/moncash/cashout",
       ];
       Map<String, dynamic>? data;
-      int? statusCode;
       String? lastErr;
 
-      for (final ep in endpoints) {
-        try {
-          final uri = Uri.parse("$apiBase$ep");
-          final resp = await http
-              .post(
-                uri,
-                headers: {"Content-Type": "application/json"},
-                body: jsonEncode(payload),
-              )
-              .timeout(const Duration(seconds: 25));
-          final decoded = await _readJson(resp);
-          if (resp.statusCode == 200 && decoded["ok"] == true) {
-            data = decoded;
-            statusCode = resp.statusCode;
-            break;
-          }
-          statusCode = resp.statusCode;
-          lastErr = (decoded["error"] ?? "HTTP ${resp.statusCode} sur $ep")
-              .toString();
-
-          final cashoutFail = (decoded["cashout"] is Map)
-              ? (decoded["cashout"] as Map).cast<String, dynamic>()
-              : const <String, dynamic>{};
-          final refFail = (cashoutFail["reference"] ?? "").toString();
-          if (refFail.isNotEmpty) _cashoutReference = refFail;
-        } catch (e) {
-          lastErr = e.toString();
-        }
+      try {
+        final result = await _api.postOnce(
+          endpoints: endpoints,
+          body: payload,
+          idempotencyKey: _cashoutIdempotencyKey!,
+        );
+        data = result.body;
+      } on SezaApiException catch (e) {
+        lastErr = e.message;
+        final failBody = e.body ?? const <String, dynamic>{};
+        final cashoutFail = (failBody["cashout"] is Map)
+            ? (failBody["cashout"] as Map).cast<String, dynamic>()
+            : const <String, dynamic>{};
+        final refFail = (cashoutFail["reference"] ?? "").toString();
+        if (refFail.isNotEmpty) _cashoutReference = refFail;
       }
 
       if (!mounted) return;
-      if (data == null || statusCode != 200) {
+      if (data == null) {
         setState(() {
           _status = lastErr ?? "Échec enregistrement retrait.";
           _statusOk = false;
@@ -4475,6 +4743,7 @@ class _MoncashRetraitScreenState extends State<MoncashRetraitScreen> {
         _otpController.clear();
         _nameController.clear();
         _notesController.clear();
+        _cashoutIdempotencyKey = null;
       });
       if (payoutMode == "api" &&
           !_isCashoutSuccessStatus(st) &&
@@ -4614,34 +4883,54 @@ class _MoncashRetraitScreenState extends State<MoncashRetraitScreen> {
                     style: TextStyle(color: ink, fontWeight: FontWeight.w900),
                   ),
                   const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      ChoiceChip(
-                        label: const Text("API MonCash"),
-                        selected: _cashoutMode == "api",
-                        onSelected: _loading
-                            ? null
-                            : (_) {
-                                setState(() => _cashoutMode = "api");
-                              },
+                  if (_lockedManualCashout)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF7ED),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFFED7AA)),
                       ),
-                      ChoiceChip(
-                        label: const Text("Manuel"),
-                        selected: _cashoutMode == "manual",
-                        onSelected: _loading
-                            ? null
-                            : (_) {
-                                setState(() => _cashoutMode = "manual");
-                                _stopCashoutStatusPolling();
-                              },
+                      child: const Text(
+                        "Manuel verrouillé: cette opération reste hors app MonCash.",
+                        style: TextStyle(
+                          color: Color(0xFF9A3412),
+                          fontWeight: FontWeight.w900,
+                        ),
                       ),
-                    ],
-                  ),
+                    )
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: const Text("API MonCash"),
+                          selected: _cashoutMode == "api",
+                          onSelected: _loading
+                              ? null
+                              : (_) {
+                                  setState(() => _cashoutMode = "api");
+                                },
+                        ),
+                        ChoiceChip(
+                          label: const Text("Manuel"),
+                          selected: _cashoutMode == "manual",
+                          onSelected: _loading
+                              ? null
+                              : (_) {
+                                  setState(() => _cashoutMode = "manual");
+                                  _stopCashoutStatusPolling();
+                                },
+                        ),
+                      ],
+                    ),
                   const SizedBox(height: 8),
                   Text(
-                    _cashoutMode == "api"
+                    _lockedManualCashout
+                        ? "Source verrouillée: ${widget.sourceLabel}. Le vendeur ne peut pas changer la provenance dans ce flux."
+                        : _cashoutMode == "api"
                         ? "API: envoie au wallet client MonCash puis débit wallet interne."
                         : "Manuel: vous payez le client en cash et on enregistre l’opération.",
                     style: const TextStyle(
@@ -4669,6 +4958,13 @@ class _MoncashRetraitScreenState extends State<MoncashRetraitScreen> {
                     decoration: _inputDeco("Montant HTG"),
                   ),
                   const SizedBox(height: 10),
+                  TextFormField(
+                    initialValue: widget.sourceLabel,
+                    enabled: false,
+                    style: const TextStyle(color: Colors.black),
+                    decoration: _inputDeco("Source des fonds"),
+                  ),
+                  const SizedBox(height: 10),
                   TextField(
                     controller: _feeController,
                     keyboardType: const TextInputType.numberWithOptions(
@@ -4680,11 +4976,16 @@ class _MoncashRetraitScreenState extends State<MoncashRetraitScreen> {
                   const SizedBox(height: 10),
                   TextField(
                     controller: _phoneController,
+                    enabled: !_phoneLocked,
                     keyboardType: TextInputType.phone,
                     style: const TextStyle(color: Colors.black),
                     decoration: _inputDeco(
-                      _cashoutMode == "api"
+                      _phoneLocked
+                          ? "Téléphone MonCash auto"
+                          : _cashoutMode == "api"
                           ? "Téléphone client (509XXXXXXXX) • requis"
+                          : widget.lockPhone
+                          ? "Téléphone MonCash auto si configuré"
                           : "Téléphone client (509XXXXXXXX) • optionnel",
                     ),
                   ),
@@ -4841,7 +5142,7 @@ class _MoncashHistoryScreenState extends State<MoncashHistoryScreen> {
   static const Color dangerRed = Color(0xFFDC2626);
   static const Color warningAmber = Color(0xFFD97706);
 
-  final String apiBase = 'https://api.seza.cash';
+  final String apiBase = SezaBackendConfig.apiBase;
 
   bool _loading = true;
   String? _reprintingTxId;
@@ -5397,7 +5698,7 @@ class _MoncashMerchantLoginScreenState
   static const Color moncashOrange = Color(0xFFD8182B);
   static const Color orange2 = Color(0xFFEF4444);
 
-  final String apiBase = "https://api.seza.cash";
+  final String apiBase = SezaBackendConfig.apiBase;
 
   final _clientIdController = TextEditingController();
   final _clientSecretController = TextEditingController();

@@ -1246,7 +1246,7 @@
           <div style="height:12px;"></div>
 
           <div class="tableWrap">
-            <table style="min-width: 2360px;">
+            <table style="min-width: 2500px;">
               <thead>
                 <tr>
                   <th rowspan="2">Reseller</th>
@@ -1254,7 +1254,7 @@
                   <th rowspan="2">Reseller activated</th>
                   <th rowspan="2">Login activated</th>
                   <th rowspan="2">Status summary</th>
-                  <th colspan="3">Wallet Services</th>
+                  <th colspan="4">Wallet Services</th>
                   <th colspan="2">Banking Services</th>
                   <th colspan="2">Mobile Services</th>
                   <th colspan="2">Transfer Services</th>
@@ -1266,6 +1266,7 @@
                   <th>SezaPay</th>
                   <th>MonCash</th>
                   <th>Carnet+</th>
+                  <th>Kanbizz</th>
                   <th>NatCash</th>
                   <th>UniBank</th>
                   <th>SogeBank</th>
@@ -2668,6 +2669,7 @@ const SERVICE_KEYS = [
   { key: "sezapay", db: "can_sezapay", label: "SezaPay", fallback: false },
   { key: "moncash", db: "can_moncash", label: "MonCash", fallback: false },
   { key: "carnetplus", db: "can_carnet_plus", label: "Carnet+", fallback: true },
+  { key: "kanbizz", db: "can_kanbizz", label: "Kanbizz", fallback: false },
   { key: "natcash", db: "can_natcash", label: "NatCash", fallback: false },
   // Category 2: Banking services
   { key: "unibank", db: "can_unibank", label: "UniBank", fallback: false },
@@ -2683,6 +2685,7 @@ const SERVICE_KEYS = [
 const SERVICE_PRIORITY_STATUS = {
   moncash: "active",
   carnetplus: "active",
+  kanbizz: "active",
   topup: "active",
   ria: "active",
   sezapay: "coming_soon",
@@ -2697,6 +2700,7 @@ const SERVICE_DISPLAY = {
   sezapay: { icon: "S", iconPath: "assets/icons/sezapay.svg", routeName: "/modules/sezapay", serviceName: "SezaPay" },
   moncash: { icon: "M", iconPath: "assets/icons/moncash.svg", routeName: "/modules/moncash", serviceName: "MonCash" },
   carnetplus: { icon: "CP", iconPath: "assets/icons/carnet-plus.svg", routeName: "/modules/carnet-plus", serviceName: "Carnet+" },
+  kanbizz: { icon: "KB", routeName: "/modules/kanbizz", serviceName: "Kanbizz" },
   natcash: { icon: "N", iconPath: "assets/icons/natcash.svg", routeName: "/modules/natcash", serviceName: "NatCash" },
   unibank: { icon: "U", iconPath: "assets/icons/unibank.svg", routeName: "/modules/unibank", serviceName: "UniBank" },
   sogebank: { icon: "SG", iconPath: "assets/icons/sogebank.svg", routeName: "/modules/sogebank", serviceName: "SogeBank" },
@@ -2764,6 +2768,11 @@ setTimeout(tickDigitalClock, 0);
 /* Country detect */
 async function detectCountry(){
   const set = (label) => { $("loginCountry").textContent = "COUNTRY: " + (label || "—"); };
+  const localHost = ["localhost", "127.0.0.1", "::1"].includes(String(location.hostname || "").toLowerCase());
+  if (localHost) {
+    set("Local mode");
+    return;
+  }
   try{
     const r = await fetch("https://ipapi.co/json/", { method:"GET" });
     if (r.ok){
@@ -4234,6 +4243,7 @@ function renderServices(){
         <td>${renderServiceToggle("canSezapay", services.sezapay)}</td>
         <td>${renderServiceToggle("canMoncash", services.moncash)}</td>
         <td>${renderServiceToggle("canCarnetPlus", services.carnetplus)}</td>
+        <td>${renderServiceToggle("canKanbizz", services.kanbizz)}</td>
         <td>${renderServiceToggle("canNatcash", services.natcash)}</td>
         <td>${renderServiceToggle("canUnibank", services.unibank)}</td>
         <td>${renderServiceToggle("canSogebank", services.sogebank)}</td>
@@ -4273,6 +4283,7 @@ async function saveServiceRow(resellerId, row){
   const canSezapay = get("canSezapay")?.value === "true";
   const canMoncash = get("canMoncash")?.value === "true";
   const canCarnetPlus = get("canCarnetPlus")?.value === "true";
+  const canKanbizz = get("canKanbizz")?.value === "true";
   const canNatcash = get("canNatcash")?.value === "true";
   const canUnibank = get("canUnibank")?.value === "true";
   const canSogebank = get("canSogebank")?.value === "true";
@@ -4293,6 +4304,7 @@ async function saveServiceRow(resellerId, row){
     canEsim,
     canMoncash,
     canCarnetPlus,
+    canKanbizz,
     canNatcash,
     canTopup,
     canRia,

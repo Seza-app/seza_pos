@@ -1,12 +1,13 @@
 part of 'app_modules.dart';
 
-enum _PosSalePaymentMethod { cash, card, moncash }
+enum _PosSalePaymentMethod { cash, card, moncash, natcash }
 
 class ResellerPOSScreen extends StatefulWidget {
   final String resellerId;
   final String agentName;
   final String accessCode;
   final String token;
+  final String sessionToken;
   final bool canTransfer;
   final Map<String, bool> serviceAccess;
 
@@ -16,9 +17,10 @@ class ResellerPOSScreen extends StatefulWidget {
     required this.agentName,
     required this.accessCode,
     required this.token,
+    String? sessionToken,
     required this.canTransfer,
     required this.serviceAccess,
-  });
+  }) : sessionToken = sessionToken ?? token;
 
   @override
   State<ResellerPOSScreen> createState() => _ResellerPOSScreenState();
@@ -26,11 +28,14 @@ class ResellerPOSScreen extends StatefulWidget {
 
 class _ResellerPOSScreenState extends State<ResellerPOSScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  final String apiBase = (() {
-    const envBase = String.fromEnvironment('API_BASE', defaultValue: '');
-    if (envBase.trim().isNotEmpty) return envBase.trim();
-    return 'https://api.seza.cash';
-  })();
+  final String apiBase = SezaBackendConfig.apiBase;
+
+  late final SezaApiClient _api = SezaApiClient(
+    baseUrl: apiBase,
+    sessionToken: widget.sessionToken,
+    resellerId: widget.resellerId,
+    defaultTimeout: const Duration(seconds: 20),
+  );
 
   static const Color bg = Color(0xFF020617);
   static const Color card = Color(0xFF0B1220);
@@ -41,8 +46,13 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
   static const Color primary = Color(0xFF10A5FF);
   static const Color moncashOrange = Color(0xFFF97316);
   static const Color orange2 = Color(0xFFFB923C);
-  static const double _stripeCheckoutFxHtgPerUsd = 130;
+  static const double _externalWalletPlatformFeeRate = 0.02;
+  // Fallback only; live rate is fetched from backend on Stripe checkout.
+  // TODO(backend): expose /api/fx/htg-usd returning current market rate.
+  static const double _stripeCheckoutFxHtgPerUsdFallback = 130;
   static const double _stripeCheckoutMinUsd = 0.5;
+  double _stripeCheckoutFxHtgPerUsd = _stripeCheckoutFxHtgPerUsdFallback;
+  DateTime? _stripeFxFetchedAt;
 
   static const Color sheet = Color(0xFFF8FAFC);
   static const Color sheetBorder = Color(0xFFE2E8F0);
@@ -127,12 +137,15 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
   Timer? _dataDebounce;
   String? _lastDataNetworkLookupMsisdn;
 
-  final _moncashAmountController = TextEditingController();
-  final _moncashPhoneController = TextEditingController();
+  final _externalAmountController = TextEditingController();
+  final _externalCustomerController = TextEditingController();
+  final _externalReferenceController = TextEditingController();
+  final _externalNotesController = TextEditingController();
   bool _moncashLoading = false;
-  String? _pendingMoncashReference;
-  Timer? _moncashStatusTimer;
-  int _moncashStatusChecks = 0;
+  bool _recordingExternalPayment = false;
+  bool _overlayBubbleRunning = false;
+  String _externalTransactionType = 'external_payment';
+  StreamSubscription<SezaOverlayReceiptEvent>? _overlayReceiptSub;
 
   @override
   void initState() {
@@ -140,6 +153,12 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
     WidgetsBinding.instance.addObserver(this);
     _tabs = TabController(length: 3, vsync: this);
     _loadDashboard();
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      _overlayReceiptSub = SezaOverlayReceiptService.events.listen(
+        _handleOverlayReceiptEvent,
+        onError: (_) {},
+      );
+    }
 
     _phone8Controller.addListener(_scheduleAutoNetworkLookup);
     _dataPhone8Controller.addListener(_scheduleAutoDataNetworkLookup);
@@ -157,16 +176,18 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _moncashStatusTimer?.cancel();
     _tabs.dispose();
+    _overlayReceiptSub?.cancel();
     _debounce?.cancel();
     _dataDebounce?.cancel();
     _phone8Controller.dispose();
     _amountController.dispose();
     _dataPhone8Controller.dispose();
     _dataAmountController.dispose();
-    _moncashAmountController.dispose();
-    _moncashPhoneController.dispose();
+    _externalAmountController.dispose();
+    _externalCustomerController.dispose();
+    _externalReferenceController.dispose();
+    _externalNotesController.dispose();
     super.dispose();
   }
 
@@ -191,9 +212,6 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
       _lockShowing = false;
 
       if (ok != true && mounted) _logout();
-      if (ok == true && mounted) {
-        _checkMoncashStatus(silent: true);
-      }
     }
   }
 
@@ -289,6 +307,8 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
         return 'Card';
       case _PosSalePaymentMethod.moncash:
         return 'MonCash';
+      case _PosSalePaymentMethod.natcash:
+        return 'Natcash';
     }
   }
 
@@ -300,6 +320,8 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
         return 'card';
       case _PosSalePaymentMethod.moncash:
         return 'moncash';
+      case _PosSalePaymentMethod.natcash:
+        return 'natcash';
     }
   }
 
@@ -307,6 +329,31 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
     final usd = amountHtg / _stripeCheckoutFxHtgPerUsd;
     final bounded = usd < _stripeCheckoutMinUsd ? _stripeCheckoutMinUsd : usd;
     return double.parse(bounded.toStringAsFixed(2));
+  }
+
+  Future<void> _refreshStripeFxRate() async {
+    final cached = _stripeFxFetchedAt;
+    if (cached != null &&
+        DateTime.now().difference(cached) < const Duration(minutes: 15)) {
+      return;
+    }
+    try {
+      final result = await _api.get(
+        '/api/fx/htg-usd',
+        timeout: const Duration(seconds: 6),
+      );
+      final rate =
+          (result.body['htgPerUsd'] as num?)?.toDouble() ??
+          (result.body['fxHTGPerUSD'] as num?)?.toDouble();
+      if (rate != null && rate > 0 && mounted) {
+        setState(() {
+          _stripeCheckoutFxHtgPerUsd = rate;
+          _stripeFxFetchedAt = DateTime.now();
+        });
+      }
+    } catch (_) {
+      // Keep fallback rate; UI continues with last-known good value.
+    }
   }
 
   String _fmtUsd(double v) {
@@ -334,8 +381,10 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
   Future<_PosSalePaymentMethod?> _pickSalePaymentMethod({
     required String saleLabel,
     required double amountHtg,
-    bool includeMoncash = false,
+    bool includeExternalWallets = false,
   }) async {
+    if (!mounted) return null;
+    await _refreshStripeFxRate();
     if (!mounted) return null;
     final approxUsd = _stripeCheckoutAmountUsd(amountHtg);
     final amountText = _fmtHtgChip(amountHtg);
@@ -441,15 +490,24 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
                   title: 'Cash',
                   subtitle: 'Encaisser puis confirmer la vente',
                 ),
-                if (includeMoncash) ...[
+                if (includeExternalWallets) ...[
                   const SizedBox(height: 10),
                   paymentOption(
                     method: _PosSalePaymentMethod.moncash,
                     icon: Icons.account_balance_wallet_rounded,
                     title: 'MonCash',
-                    subtitle: 'Redirection vers la passerelle MonCash',
+                    subtitle: 'Paiement client + recu Seza + frais',
                     iconBg: const Color(0xFFFFEDD5),
                     iconColor: const Color(0xFFEA580C),
+                  ),
+                  const SizedBox(height: 10),
+                  paymentOption(
+                    method: _PosSalePaymentMethod.natcash,
+                    icon: Icons.account_balance_rounded,
+                    title: 'Natcash',
+                    subtitle: 'Paiement client + recu Seza + monitoring',
+                    iconBg: const Color(0xFFE0F2FE),
+                    iconColor: const Color(0xFF0369A1),
                   ),
                 ],
                 const SizedBox(height: 8),
@@ -565,6 +623,7 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
     required String msisdn,
   }) async {
     try {
+      await _refreshStripeFxRate();
       final amountUsd = _stripeCheckoutAmountUsd(amountHtg);
       final resp = await http
           .post(
@@ -628,203 +687,130 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
     }
   }
 
-  bool _isMoncashSuccessStatus(String status) {
-    const ok = <String>{
-      'CONFIRMED',
-      'PAID',
-      'SUCCESS',
-      'SUCCESSFUL',
-      'SUCCEEDED',
-      'COMPLETED',
-      'COMPLETE',
-      'APPROVED',
-    };
-    return ok.contains(status);
-  }
-
-  bool _isMoncashFailedStatus(String status) {
-    const ko = <String>{
-      'REJECTED',
-      'CANCELLED',
-      'CANCELED',
-      'FAILED',
-      'FAILURE',
-      'DECLINED',
-      'ERROR',
-      'VOID',
-      'EXPIRED',
-    };
-    return ko.contains(status);
-  }
-
-  Future<String?> _fetchMoncashGatewayStatus(String reference) async {
-    final endpoints = <String>[
-      '/api/pos/moncash/status/${Uri.encodeComponent(reference)}',
-      '/api/reseller/moncash/status/${Uri.encodeComponent(reference)}',
-    ];
-    for (final ep in endpoints) {
-      try {
-        final uri = Uri.parse(
-          '$apiBase$ep?resellerId=${Uri.encodeQueryComponent(widget.resellerId)}&verify=1',
-        );
-        final resp = await http.get(uri).timeout(const Duration(seconds: 20));
-        final decoded = await _readJson(resp);
-        if (resp.statusCode == 200 && decoded['ok'] == true) {
-          final recharge = (decoded['recharge'] is Map)
-              ? (decoded['recharge'] as Map).cast<String, dynamic>()
-              : const <String, dynamic>{};
-          final st = _normalizeRechargeStatus(
-            recharge['status'] ??
-                decoded['status'] ??
-                decoded['paymentStatus'] ??
-                decoded['payment_status'],
-          );
-          return st.isEmpty ? null : st;
-        }
-      } catch (_) {}
-    }
-    return null;
-  }
-
-  Future<bool> _waitForMoncashGatewayCompletion(
-    String reference, {
-    int maxAttempts = 90,
-  }) async {
-    for (var attempt = 0; attempt < maxAttempts; attempt++) {
-      final st = await _fetchMoncashGatewayStatus(reference);
-      if (st != null && st.isNotEmpty) {
-        if (_isMoncashSuccessStatus(st)) return true;
-        if (_isMoncashFailedStatus(st)) return false;
-      }
-      if (attempt < maxAttempts - 1) {
-        await Future<void>.delayed(const Duration(seconds: 2));
-      }
-    }
-    return false;
-  }
-
-  Future<bool> _runMoncashGatewayPaymentForSale({
+  Future<bool> _recordExternalPaymentForSale({
+    required _PosSalePaymentMethod method,
     required String saleLabel,
     required double amountHtg,
-    required String msisdn,
+    required String customerPhone,
   }) async {
-    final moncashEnabled = widget.serviceAccess['moncash'] ?? true;
-    if (!moncashEnabled) {
-      _toast('Accès MonCash désactivé pour cet agent.');
-      return false;
-    }
-
-    if (amountHtg <= 0) {
-      _toast('Montant MonCash invalide.');
-      return false;
-    }
-
-    final merchantReady = await _ensureMoncashMerchantReady();
-    if (!merchantReady) return false;
-
+    final rail = _salePaymentValue(method);
+    final referenceController = TextEditingController();
+    final customerController = TextEditingController(text: customerPhone);
     try {
-      final payload = jsonEncode({
-        'amountHTG': amountHtg,
-        'moncashPhone': '',
-        'agentName': widget.agentName,
+      final confirmed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) {
+          return AlertDialog(
+            backgroundColor: const Color(0xFFF8FAFC),
+            title: Text(
+              'Confirm ${_salePaymentLabel(method)} Payment',
+              style: posTitle.copyWith(color: const Color(0xFF0F172A)),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${_fmtHtgChip(amountHtg)} • $saleLabel',
+                  style: posSmall.copyWith(color: const Color(0xFF475569)),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: customerController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Customer / phone',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: referenceController,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(
+                    labelText: 'Reference ID',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Customer pays in ${_salePaymentLabel(method)}. Seza records the reference, deducts the platform fee, prints the receipt, and monitors the sale.',
+                  style: posTiny.copyWith(color: const Color(0xFF64748B)),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (referenceController.text.trim().isEmpty) return;
+                  Navigator.of(dialogContext).pop(true);
+                },
+                child: const Text('Record Payment'),
+              ),
+            ],
+          );
+        },
+      );
+      if (confirmed != true) return false;
+
+      final reference = referenceController.text.trim();
+      final payer = customerController.text.trim();
+      final idempotencyKey = SezaApiClient.newIdempotencyKey();
+      final payload = <String, dynamic>{
         'resellerId': widget.resellerId,
+        'agentName': widget.agentName,
+        'paymentMethod': rail,
+        'amountHTG': amountHtg,
+        'customerPhone': payer,
+        'referenceId': reference,
         'saleType': saleLabel.toLowerCase(),
-        'customerPhone': msisdn,
-      });
-
+        'feeRate': _externalWalletPlatformFeeRate,
+        'idempotencyKey': idempotencyKey,
+      };
       final endpoints = <String>[
-        '/api/reseller/wallet/moncash-request',
-        '/api/pos/wallet/moncash-request',
-        '/api/pos/moncash/request',
-        '/api/moncash-request',
+        '/api/pos/external-payments/record',
+        '/api/reseller/external-payments',
+        '/api/ledger/external-payment',
       ];
-
       Map<String, dynamic>? data;
       String? lastErr;
-      for (final ep in endpoints) {
-        final uri = Uri.parse('$apiBase$ep');
-        final resp = await http
-            .post(
-              uri,
-              headers: {'Content-Type': 'application/json'},
-              body: payload,
-            )
-            .timeout(const Duration(seconds: 25));
-        final decoded = await _readJson(resp);
-        if (resp.statusCode == 200 &&
-            decoded['ok'] == true &&
-            decoded['redirectUrl'] != null) {
-          data = decoded;
-          break;
-        }
-        lastErr = _humanizeMoncashError(
-          (decoded['error'] ?? 'HTTP ${resp.statusCode} sur $ep').toString(),
+      try {
+        final result = await _api.postOnce(
+          endpoints: endpoints,
+          body: payload,
+          idempotencyKey: idempotencyKey,
         );
+        data = result.body;
+      } on SezaApiException catch (e) {
+        lastErr = e.message;
       }
-
       if (data == null) {
-        _toast(lastErr ?? 'La création du paiement MonCash a échoué.');
+        _toast(lastErr ?? 'Paiement externe non enregistre dans Seza.');
         return false;
       }
-
-      final reference = (data['reference'] ?? '').toString().trim();
-      if (reference.isNotEmpty) {
-        _startMoncashStatusPolling(reference);
-      }
-
-      final redirectUrl = (data['redirectUrl'] ?? '').toString().trim();
-      final link = Uri.tryParse(redirectUrl);
-      if (link == null) {
-        _toast('redirectUrl MonCash invalide.');
-        return false;
-      }
-      final opened = await launchUrl(
-        link,
-        mode: LaunchMode.externalApplication,
-      );
-      if (!opened) {
-        _toast('Impossible d’ouvrir MonCash automatiquement.');
-        return false;
-      }
-
-      _toast(
-        reference.isEmpty
-            ? 'Redirection MonCash ouverte.'
-            : 'Redirection MonCash ouverte. Réf: $reference',
-      );
-
-      if (reference.isEmpty) {
-        final manual = await _runTimedSalePaymentStep(
-          title: 'Paiement MonCash',
-          progressLabel: 'Le client confirme le paiement MonCash...',
-          doneLabel: 'Paiement MonCash terminé ?',
-          doneIcon: Icons.account_balance_wallet_rounded,
-        );
-        if (!manual) return false;
-        _toast('Paiement MonCash non vérifiable (référence manquante).');
-        return true;
-      }
-
-      final paid = await _waitForMoncashGatewayCompletion(
-        reference,
-        maxAttempts: 90,
-      );
-      if (!paid) {
-        _toast('Paiement MonCash non confirmé.');
-        return false;
+      final nextBalance = _pickNum(data, const [
+        'walletBalanceHTG',
+        'balanceHTG',
+        'vendorWalletBalanceHTG',
+      ]);
+      if (nextBalance != null && mounted) {
+        setState(() => _balanceHTG = nextBalance);
       }
       return true;
     } on TimeoutException {
-      _toast('Timeout MonCash. Réessayez.');
+      _toast('Timeout enregistrement paiement externe.');
       return false;
     } catch (_) {
-      _toast('Erreur réseau MonCash.');
+      _toast('Erreur reseau paiement externe.');
       return false;
+    } finally {
+      referenceController.dispose();
+      customerController.dispose();
     }
-  }
-
-  String _normalizeRechargeStatus(dynamic raw) {
-    return (raw ?? '').toString().trim().toUpperCase();
   }
 
   void _scheduleAutoNetworkLookup() {
@@ -925,104 +911,6 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
     });
   }
 
-  String _humanizeMoncashError(String raw) {
-    final msg = raw.trim();
-    final low = msg.toLowerCase();
-    if (low.contains('oauth/token') &&
-        (low.contains('401') || low.contains('unauthorized'))) {
-      return 'MonCash refuse le compte marchand (401). Ouvrez le service MonCash et reconnectez Client ID / Client Secret.';
-    }
-    if (low.contains('unauthorized')) {
-      return 'MonCash a rejeté la demande (Unauthorized). Vérifiez le compte marchand MonCash de ce reseller.';
-    }
-    return msg;
-  }
-
-  Future<bool> _ensureMoncashMerchantReady() async {
-    try {
-      final uri = Uri.parse(
-        '$apiBase/api/pos/moncash/account-status?resellerId=${Uri.encodeQueryComponent(widget.resellerId)}',
-      );
-      final resp = await http.get(uri).timeout(const Duration(seconds: 12));
-      final data = await _readJson(resp);
-      if (resp.statusCode == 200 &&
-          data['ok'] == true &&
-          data['configured'] != true) {
-        _toast(
-          'Compte marchand MonCash non connecté. Allez dans le module MonCash pour connecter Client ID / Secret.',
-        );
-        return false;
-      }
-    } catch (_) {}
-    return true;
-  }
-
-  void _startMoncashStatusPolling(String reference) {
-    _pendingMoncashReference = reference;
-    _moncashStatusChecks = 0;
-    _moncashStatusTimer?.cancel();
-    _moncashStatusTimer = Timer.periodic(const Duration(seconds: 6), (timer) {
-      _moncashStatusChecks += 1;
-      if (_moncashStatusChecks > 20) {
-        timer.cancel();
-        return;
-      }
-      _checkMoncashStatus(silent: true);
-    });
-  }
-
-  Future<void> _checkMoncashStatus({bool silent = false}) async {
-    final ref = (_pendingMoncashReference ?? '').trim();
-    if (ref.isEmpty) return;
-    try {
-      final uri = Uri.parse(
-        '$apiBase/api/pos/moncash/status/$ref?resellerId=${Uri.encodeQueryComponent(widget.resellerId)}&verify=1',
-      );
-      final resp = await http.get(uri).timeout(const Duration(seconds: 20));
-      final data = await _readJson(resp);
-      if (resp.statusCode != 200 || data['ok'] != true) {
-        if (!silent) {
-          _toast((data['error'] ?? 'Erreur vérification MonCash.').toString());
-        }
-        return;
-      }
-
-      final recharge = (data['recharge'] is Map)
-          ? (data['recharge'] as Map).cast<String, dynamic>()
-          : const <String, dynamic>{};
-      final st = _normalizeRechargeStatus(
-        recharge['status'] ??
-            data['status'] ??
-            data['paymentStatus'] ??
-            data['payment_status'] ??
-            data['verifyState'],
-      );
-
-      if (_isMoncashSuccessStatus(st)) {
-        _moncashStatusTimer?.cancel();
-        _pendingMoncashReference = null;
-        if (!silent) _toast('Paiement MonCash confirmé. Wallet crédité.');
-        await _loadDashboard();
-        return;
-      }
-      if (_isMoncashFailedStatus(st)) {
-        _moncashStatusTimer?.cancel();
-        _pendingMoncashReference = null;
-        if (!silent) {
-          _toast(
-            st == 'REJECTED'
-                ? 'Paiement MonCash rejeté.'
-                : (st == 'CANCELLED' || st == 'CANCELED')
-                ? 'Paiement MonCash annulé.'
-                : 'Paiement MonCash échoué ($st).',
-          );
-        }
-      }
-    } catch (_) {
-      if (!silent) _toast('Erreur réseau vérification MonCash.');
-    }
-  }
-
   Future<Map<String, dynamic>> _readJson(http.Response resp) async {
     try {
       final decoded = jsonDecode(resp.body);
@@ -1039,7 +927,10 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
     }
   }
 
-  void _logout() {
+  Future<void> _logout() async {
+    await SezaOsRuntime.instance.unbindAuthenticatedSession();
+    await AuthSessionStore.clear();
+    if (!mounted) return;
     Navigator.pushNamedAndRemoveUntil(context, '/login', (_) => false);
   }
 
@@ -1108,26 +999,6 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
     setState(() => _businessName = bn.isEmpty ? null : bn);
   }
 
-  Future<void> _openMoncashBuyPage() async {
-    final moncashEnabled = widget.serviceAccess['moncash'] ?? true;
-    if (!moncashEnabled) {
-      _toast('Accès MonCash désactivé pour cet agent.');
-      return;
-    }
-
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => MoncashDepotScreen(
-          resellerId: widget.resellerId,
-          agentName: widget.agentName,
-        ),
-      ),
-    );
-    if (!mounted) return;
-    await _loadDashboard();
-  }
-
   Future<void> _loadDashboard() async {
     setState(() {
       _loadingDash = true;
@@ -1162,12 +1033,18 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
           .map((e) => e.cast<String, dynamic>())
           .where((tx) {
             final kind = _txUpper(tx['tx_kind']);
-            if (kind.isNotEmpty) return kind == 'TOPUP';
+            if (kind.isNotEmpty) {
+              return kind == 'TOPUP' || kind == 'EXTERNAL_PAYMENT';
+            }
             final sourceTable = _txLower(tx['source_table']);
-            if (sourceTable.isNotEmpty) return sourceTable == 'topups';
+            if (sourceTable.isNotEmpty) {
+              return sourceTable == 'topups' ||
+                  sourceTable == 'external_payments';
+            }
             final source = _txLower(tx['source']);
             final provider = _txLower(tx['provider']);
-            return !source.contains('moncash') && !provider.contains('moncash');
+            return !source.contains('moncash_deposit') &&
+                !provider.contains('moncash_deposit');
           })
           .toList();
 
@@ -2297,6 +2174,8 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
 
   Future<void> _submitTopup() async {
     if (_sendingTopup || _paymentFlowBusy) return;
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
     if (!_topupFormKey.currentState!.validate()) return;
 
     final msisdn = _fullMsisdn();
@@ -2333,7 +2212,7 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
       paymentMethod = await _pickSalePaymentMethod(
         saleLabel: 'Topup',
         amountHtg: amount,
-        includeMoncash: true,
+        includeExternalWallets: true,
       );
       if (paymentMethod == null) {
         setState(() => _topupError = 'Paiement annulé.');
@@ -2348,10 +2227,18 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
               doneIcon: Icons.payments_rounded,
             )
           : paymentMethod == _PosSalePaymentMethod.moncash
-          ? await _runMoncashGatewayPaymentForSale(
+          ? await _recordExternalPaymentForSale(
               saleLabel: 'Topup',
               amountHtg: amount,
-              msisdn: msisdn,
+              customerPhone: msisdn,
+              method: paymentMethod,
+            )
+          : paymentMethod == _PosSalePaymentMethod.natcash
+          ? await _recordExternalPaymentForSale(
+              saleLabel: 'Topup',
+              amountHtg: amount,
+              customerPhone: msisdn,
+              method: paymentMethod,
             )
           : await _runStripeCheckoutPaymentForSale(
               saleLabel: 'Topup',
@@ -2464,6 +2351,8 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
 
   Future<void> _submitDataTopup() async {
     if (_sendingData || _paymentFlowBusy) return;
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
     if (!_dataFormKey.currentState!.validate()) return;
 
     final msisdn = _dataFullMsisdn();
@@ -2506,6 +2395,7 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
       paymentMethod = await _pickSalePaymentMethod(
         saleLabel: 'Data',
         amountHtg: amount,
+        includeExternalWallets: true,
       );
       if (paymentMethod == null) {
         setState(() => _dataError = 'Paiement annulé.');
@@ -2518,6 +2408,14 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
               progressLabel: 'Collectez le cash du client...',
               doneLabel: 'Cash reçu. Finaliser la data ?',
               doneIcon: Icons.payments_rounded,
+            )
+          : paymentMethod == _PosSalePaymentMethod.moncash ||
+                paymentMethod == _PosSalePaymentMethod.natcash
+          ? await _recordExternalPaymentForSale(
+              saleLabel: 'Data',
+              amountHtg: amount,
+              customerPhone: msisdn,
+              method: paymentMethod,
             )
           : await _runStripeCheckoutPaymentForSale(
               saleLabel: 'Data',
@@ -3200,131 +3098,377 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
   }
 
   Future<void> _moncashRequest() async {
-    if (_moncashAmountController.text.trim().isEmpty &&
-        _moncashPhoneController.text.trim().isEmpty) {
-      await _openMoncashBuyPage();
-      return;
-    }
+    await _launchExternalWalletApp(ExternalWalletApp.moncash);
+  }
 
-    final amt = double.tryParse(
-      _moncashAmountController.text.trim().replaceAll(',', '.'),
-    );
-    if (amt == null || amt <= 0) {
-      _toast('Montant MonCash invalide.');
+  Future<void> _fundWithNatcash() async {
+    await _launchExternalWalletApp(ExternalWalletApp.natcash);
+  }
+
+  Future<void> _launchExternalWalletApp(ExternalWalletApp wallet) async {
+    final label = ExternalWalletAppLauncher.walletLabel(wallet);
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      _toast('$label payments are available on Android POS.');
       await FeedbackFX.fail();
       return;
     }
-    if (amt < 100) {
-      _toast('Montant minimum de recharge MonCash: 100 HTG.');
-      await FeedbackFX.fail();
-      return;
+    if (wallet == ExternalWalletApp.moncash) {
+      setState(() => _moncashLoading = true);
     }
-
-    String phone = _moncashPhoneController.text.trim().replaceAll(
-      RegExp(r'\D'),
-      '',
-    );
-    if (phone.isNotEmpty) {
-      if (phone.length == 8) phone = '509$phone';
-      if (phone.length != 11 || !phone.startsWith('509')) {
-        _toast(
-          'Numéro MonCash invalide. Utilisez 509XXXXXXXX ou laissez vide.',
-        );
-        await FeedbackFX.fail();
-        return;
-      }
-    }
-
-    final merchantReady = await _ensureMoncashMerchantReady();
-    if (!merchantReady) {
-      await FeedbackFX.fail();
-      return;
-    }
-
-    setState(() => _moncashLoading = true);
     try {
-      final payload = jsonEncode({
-        'amountHTG': amt,
-        'moncashPhone': phone,
-        'agentName': widget.agentName,
-        'resellerId': widget.resellerId,
-      });
-
-      final endpoints = <String>[
-        '/api/reseller/wallet/moncash-request',
-        '/api/pos/wallet/moncash-request',
-        '/api/pos/moncash/request',
-        '/api/moncash-request',
-      ];
-
-      Map<String, dynamic>? data;
-      String? lastErr;
-
-      for (final ep in endpoints) {
-        final uri = Uri.parse('$apiBase$ep');
-        final resp = await http
-            .post(
-              uri,
-              headers: {'Content-Type': 'application/json'},
-              body: payload,
-            )
-            .timeout(const Duration(seconds: 25));
-
-        final decoded = await _readJson(resp);
-
-        if (resp.statusCode == 200 &&
-            decoded['ok'] == true &&
-            decoded['redirectUrl'] != null) {
-          data = decoded;
-          break;
-        }
-
-        lastErr = _humanizeMoncashError(
-          (decoded['error'] ?? 'HTTP ${resp.statusCode} sur $ep').toString(),
-        );
-      }
-
-      if (data == null) {
-        _toast(lastErr ?? 'La création du paiement MonCash a échoué.');
+      final installed = await ExternalWalletAppLauncher.isInstalled(wallet);
+      if (!installed) {
+        _toast('Set up $label payments on this device first.');
         await FeedbackFX.fail();
         return;
       }
-
-      final reference = (data['reference'] ?? '').toString().trim();
-      if (reference.isNotEmpty) {
-        _startMoncashStatusPolling(reference);
-      }
-
-      final url = data['redirectUrl'].toString();
-      final u = Uri.tryParse(url);
-      if (u == null) {
-        _toast('redirectUrl invalide.');
-        await FeedbackFX.fail();
-        return;
-      }
-
-      final opened = await launchUrl(u, mode: LaunchMode.externalApplication);
+      final opened = await ExternalWalletAppLauncher.launch(wallet);
       if (!opened) {
-        _toast('Impossible d’ouvrir MonCash automatiquement.');
+        _toast('$label payments are not ready on this device.');
         await FeedbackFX.fail();
         return;
       }
-
       _toast(
-        reference.isEmpty
-            ? 'Redirection MonCash…'
-            : 'Redirection MonCash… Réf: $reference',
+        'Complete the $label payment, then return to Seza and tap Record $label Payment.',
       );
       await FeedbackFX.success();
-    } on TimeoutException {
-      _toast('Timeout MonCash. Réessayez.');
-      await FeedbackFX.fail();
-    } catch (_) {
-      _toast('Erreur réseau MonCash.');
+    } on PlatformException catch (_) {
+      _toast('$label payments are not ready on this device.');
       await FeedbackFX.fail();
     } finally {
-      if (mounted) setState(() => _moncashLoading = false);
+      if (wallet == ExternalWalletApp.moncash && mounted) {
+        setState(() => _moncashLoading = false);
+      }
     }
+  }
+
+  _PosSalePaymentMethod _externalMethodFromText(String raw) {
+    return raw.toLowerCase().contains('nat')
+        ? _PosSalePaymentMethod.natcash
+        : _PosSalePaymentMethod.moncash;
+  }
+
+  Future<void> _toggleOverlayReceiptBubble() async {
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      _toast('Overlay receipt is Android only.');
+      return;
+    }
+    try {
+      final hasPermission =
+          await SezaOverlayReceiptService.hasOverlayPermission();
+      if (!hasPermission) {
+        await SezaOverlayReceiptService.requestOverlayPermission();
+        _toast(
+          'Approve "Display over other apps", then tap this button again.',
+        );
+        return;
+      }
+      if (_overlayBubbleRunning) {
+        await SezaOverlayReceiptService.stopOverlay();
+        if (mounted) setState(() => _overlayBubbleRunning = false);
+        _toast('Seza floating receipt bubble stopped.');
+        return;
+      }
+      await SezaOverlayReceiptService.startOverlay();
+      if (mounted) setState(() => _overlayBubbleRunning = true);
+      _toast('Seza floating receipt bubble is active.');
+    } catch (e) {
+      _toast(
+        'Overlay unavailable: ${e.toString().replaceFirst("Exception: ", "")}',
+      );
+    }
+  }
+
+  Future<void> _handleOverlayReceiptEvent(SezaOverlayReceiptEvent event) async {
+    final amount = double.tryParse(event.amountHTG.replaceAll(',', '.'));
+    final reference = event.referenceId.trim();
+    if (amount == null || amount <= 0 || reference.isEmpty) {
+      _toast('Overlay receipt ignored: amount or reference missing.');
+      await FeedbackFX.fail();
+      return;
+    }
+    await _recordExternalPaymentConfirmed(
+      method: _externalMethodFromText(event.paymentMethod),
+      amount: amount,
+      customer: event.phone,
+      reference: reference,
+      feeOverride: double.tryParse(event.feeHTG.replaceAll(',', '.')),
+      totalOverride: double.tryParse(event.totalHTG.replaceAll(',', '.')),
+      action: event.action.isEmpty ? 'print' : event.action,
+    );
+  }
+
+  Future<void> _recordExternalPaymentConfirmed({
+    required _PosSalePaymentMethod method,
+    required double amount,
+    required String customer,
+    required String reference,
+    double? feeOverride,
+    double? totalOverride,
+    String saleType = 'external_payment',
+    String notes = '',
+    String action = 'print',
+  }) async {
+    if (_recordingExternalPayment) return;
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
+    final rail = _salePaymentValue(method);
+    final label = _salePaymentLabel(method);
+    if (amount <= 0 || reference.trim().isEmpty) {
+      _toast('Montant ou reference invalide.');
+      await FeedbackFX.fail();
+      return;
+    }
+
+    setState(() => _recordingExternalPayment = true);
+    try {
+      final idempotencyKey = SezaApiClient.newIdempotencyKey();
+      final payload = <String, dynamic>{
+        'resellerId': widget.resellerId,
+        'agentName': widget.agentName,
+        'paymentMethod': rail,
+        'amountHTG': amount,
+        'customerPhone': customer,
+        'referenceId': reference,
+        'transactionType': saleType,
+        'saleType': saleType,
+        'notes': notes,
+        'feeRate': _externalWalletPlatformFeeRate,
+        'source': 'android_overlay_receipt',
+        'idempotencyKey': idempotencyKey,
+      };
+      if (totalOverride != null && totalOverride > 0) {
+        payload['totalChargedHTG'] = totalOverride;
+      }
+      final endpoints = <String>[
+        '/api/pos/external-payments/record',
+        '/api/reseller/external-payments',
+        '/api/ledger/external-payment',
+      ];
+      Map<String, dynamic>? data;
+      String? lastErr;
+      try {
+        final result = await _api.postOnce(
+          endpoints: endpoints,
+          body: payload,
+          idempotencyKey: idempotencyKey,
+        );
+        data = result.body;
+      } on SezaApiException catch (e) {
+        lastErr = e.message;
+      }
+      if (data == null) {
+        _toast(lastErr ?? 'Paiement externe non enregistre.');
+        await FeedbackFX.fail();
+        return;
+      }
+
+      final fee =
+          (data['platformFeeHTG'] as num?)?.toDouble() ??
+          feeOverride ??
+          amount * _externalWalletPlatformFeeRate;
+      final total =
+          (data['totalChargedHTG'] as num?)?.toDouble() ??
+          totalOverride ??
+          amount + fee;
+      final txnId = (data['txnId'] ?? data['id'] ?? reference).toString();
+      final now = DateTime.now();
+      _lastReceipt = {
+        'agentName': widget.agentName,
+        'msisdn': customer.replaceAll(RegExp(r'\D'), ''),
+        'operatorName': '$label Payment',
+        'amountHTG': total.toStringAsFixed(0),
+        'clientAmountHTG': amount.toStringAsFixed(0),
+        'txnId': txnId,
+        'status': 'SUCCESS',
+        'createdAt': now.toIso8601String(),
+      };
+      _upsertRecentHistoryTx({
+        'id': txnId,
+        'tx_kind': 'EXTERNAL_PAYMENT',
+        'source_table': 'external_payments',
+        'payment_method': rail,
+        'provider': label,
+        'agent_name': widget.agentName,
+        'msisdn': customer,
+        'phone': customer,
+        'operator_name': '$label Payment',
+        'status': 'SUCCESS',
+        'amount_htg': total,
+        'client_amount_htg': amount,
+        'sent_amount_htg': amount,
+        'fee_htg': fee,
+        'margin_htg': fee,
+        'reference': reference,
+        'transaction_type': saleType,
+        'notes': notes,
+        'created_at': now.toIso8601String(),
+        'created_ts': now.millisecondsSinceEpoch ~/ 1000,
+      });
+
+      if (action == 'share') {
+        await _shareReceipt();
+      } else if (action != 'save') {
+        try {
+          await _printReceipt();
+        } catch (_) {
+          _toast('Paiement enregistre, mais impression echouee.');
+        }
+      }
+      await FeedbackFX.success();
+      await _loadDashboard();
+    } on TimeoutException {
+      _toast('Timeout enregistrement paiement externe.');
+      await FeedbackFX.fail();
+    } catch (_) {
+      _toast('Erreur reseau paiement externe.');
+      await FeedbackFX.fail();
+    } finally {
+      if (mounted) setState(() => _recordingExternalPayment = false);
+    }
+  }
+
+  Future<void> _recordExternalPaymentManual(
+    _PosSalePaymentMethod method,
+  ) async {
+    if (_recordingExternalPayment) return;
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
+    _externalAmountController.clear();
+    _externalCustomerController.clear();
+    _externalReferenceController.clear();
+    _externalNotesController.clear();
+    _externalTransactionType = 'external_payment';
+    final label = _salePaymentLabel(method);
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        var transactionType = 'external_payment';
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            backgroundColor: const Color(0xFFF8FAFC),
+            title: Text(
+              'Record $label Payment',
+              style: posTitle.copyWith(color: const Color(0xFF0F172A)),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: _externalAmountController,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'Amount HTG',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _externalCustomerController,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'Customer phone',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _externalReferenceController,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'Reference ID',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: transactionType,
+                    decoration: const InputDecoration(
+                      labelText: 'Transaction type',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'external_payment',
+                        child: Text('External payment'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'wallet_funding',
+                        child: Text('Wallet funding'),
+                      ),
+                      DropdownMenuItem(value: 'topup', child: Text('Topup')),
+                      DropdownMenuItem(value: 'esim', child: Text('eSIM')),
+                      DropdownMenuItem(
+                        value: 'bill_payment',
+                        child: Text('Bill payment'),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setDialogState(() => transactionType = value);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _externalNotesController,
+                    minLines: 2,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Notes',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'This records the external wallet payment in Seza, deducts the platform fee from the vendor wallet, creates a receipt, and updates dashboard history.',
+                    style: posTiny.copyWith(color: const Color(0xFF64748B)),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  _externalTransactionType = transactionType;
+                  Navigator.of(dialogContext).pop(true);
+                },
+                child: const Text('Record Payment'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (ok != true) return;
+
+    final amount = double.tryParse(
+      _externalAmountController.text.trim().replaceAll(',', '.'),
+    );
+    final reference = _externalReferenceController.text.trim();
+    final customer = _externalCustomerController.text.trim();
+    if (amount == null || amount <= 0 || reference.isEmpty) {
+      _toast('Montant ou reference invalide.');
+      await FeedbackFX.fail();
+      return;
+    }
+
+    await _recordExternalPaymentConfirmed(
+      method: method,
+      amount: amount,
+      customer: customer,
+      reference: reference,
+      saleType: _externalTransactionType,
+      notes: _externalNotesController.text.trim(),
+      action: 'print',
+    );
   }
 
   Future<void> _printReceipt() async {
@@ -3585,9 +3729,14 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
     final sourceTable = _txLower(t['source_table']);
     if (sourceTable == 'wallet_recharges') return 'MONCASH_DEPOSIT';
     if (sourceTable == 'topups') return 'TOPUP';
+    if (sourceTable == 'external_payments') return 'EXTERNAL_PAYMENT';
     if (sourceTable == 'moncash_cashouts') return 'MONCASH_CASHOUT';
 
     final provider = _txLower(t['provider']);
+    if (_txLower(t['payment_method']) == 'natcash' ||
+        _txLower(t['payment_method']) == 'moncash') {
+      return 'EXTERNAL_PAYMENT';
+    }
     if (provider.contains('moncash')) return 'MONCASH_DEPOSIT';
     return 'TOPUP';
   }
@@ -3625,6 +3774,10 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
 
   bool _isAirtimeTopupTx(Map<String, dynamic> t) {
     return _txKind(t) == 'TOPUP' && _txProductType(t) != 'data';
+  }
+
+  bool _isExternalPaymentTx(Map<String, dynamic> t) {
+    return _txKind(t) == 'EXTERNAL_PAYMENT';
   }
 
   Widget _historyTxTile(Map<String, dynamic> t) {
@@ -3714,8 +3867,19 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
     final sentChipText = sentNum == null ? amountText : _fmtHtgChip(sentNum);
     final profitText = '${profitNum.toStringAsFixed(2)} HTG';
     final isDataTx = _isDataTopupTx(t);
-    final typeLabel = isDataTx ? 'DATA' : 'TOPUP';
-    final typeColor = isDataTx
+    final isExternalTx = _isExternalPaymentTx(t);
+    final typeLabel = isExternalTx
+        ? _salePaymentLabel(
+            _txLower(t['payment_method']) == 'natcash'
+                ? _PosSalePaymentMethod.natcash
+                : _PosSalePaymentMethod.moncash,
+          )
+        : isDataTx
+        ? 'DATA'
+        : 'TOPUP';
+    final typeColor = isExternalTx
+        ? const Color(0xFFFBBF24)
+        : isDataTx
         ? const Color(0xFF38BDF8)
         : const Color(0xFF86EFAC);
 
@@ -4583,23 +4747,82 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
             style: posTiny.copyWith(color: muted, letterSpacing: 1.2),
           ),
           const SizedBox(height: 10),
-          _orangeButton(
-            onTap: _moncashLoading ? null : _moncashRequest,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(
-                  Icons.account_balance_wallet_rounded,
-                  color: Colors.white,
-                  size: 20,
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  'Recharger via MonCash',
-                  style: posText.copyWith(color: Colors.white),
-                ),
-              ],
-            ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final itemWidth = constraints.maxWidth > 520
+                  ? (constraints.maxWidth - 10) / 2
+                  : constraints.maxWidth;
+              Widget railButton({
+                required String label,
+                required IconData icon,
+                required VoidCallback? onTap,
+              }) {
+                return SizedBox(
+                  width: itemWidth,
+                  child: _orangeButton(
+                    onTap: onTap,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(icon, color: Colors.white, size: 19),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: posSmall.copyWith(color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+
+              return Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  railButton(
+                    label: 'Pay with MonCash',
+                    icon: Icons.account_balance_wallet_rounded,
+                    onTap: _moncashLoading ? null : _moncashRequest,
+                  ),
+                  railButton(
+                    label: 'Pay with Natcash',
+                    icon: Icons.account_balance_rounded,
+                    onTap: _fundWithNatcash,
+                  ),
+                  railButton(
+                    label: 'Record MonCash Payment',
+                    icon: Icons.receipt_long_rounded,
+                    onTap: _recordingExternalPayment
+                        ? null
+                        : () => _recordExternalPaymentManual(
+                            _PosSalePaymentMethod.moncash,
+                          ),
+                  ),
+                  railButton(
+                    label: 'Record Natcash Payment',
+                    icon: Icons.fact_check_rounded,
+                    onTap: _recordingExternalPayment
+                        ? null
+                        : () => _recordExternalPaymentManual(
+                            _PosSalePaymentMethod.natcash,
+                          ),
+                  ),
+                  railButton(
+                    label: _overlayBubbleRunning
+                        ? 'Stop Floating Receipt'
+                        : 'Start Floating Receipt',
+                    icon: Icons.picture_in_picture_alt_rounded,
+                    onTap: _toggleOverlayReceiptBubble,
+                  ),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 12),
           Text(
@@ -4641,7 +4864,12 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
                     return bTs.compareTo(aTs);
                   });
             final txRows = rows
-                .where((r) => _isDataTopupTx(r) || _isAirtimeTopupTx(r))
+                .where(
+                  (r) =>
+                      _isDataTopupTx(r) ||
+                      _isAirtimeTopupTx(r) ||
+                      _isExternalPaymentTx(r),
+                )
                 .toList();
 
             return <Widget>[

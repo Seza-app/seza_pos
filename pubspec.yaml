@@ -11,6 +11,7 @@ dependencies:
   flutter:
     sdk: flutter
   mobile_scanner: ^7.1.4
+  nfc_manager: ^3.5.0
   crypto: ^3.0.3
   # Core
   http: ^1.2.2
@@ -24,6 +25,8 @@ dependencies:
 
   # Security
   flutter_secure_storage: ^10.0.0
+  path: ^1.9.1
+  sqflite_sqlcipher: ^3.4.0
   # UI
   cupertino_icons: ^1.0.8
   font_awesome_flutter: ^10.7.0
@@ -44,7 +47,7 @@ dependencies:
   qr_flutter: ^4.1.0
   image_picker: ^1.1.2
   speech_to_text: ^7.3.0
-  google_mlkit_text_recognition: ^0.15.1
+  google_mlkit_text_recognition: ^0.16.0
 
 dev_dependencies:
   flutter_test:
@@ -64,6 +67,17 @@ flutter:
     - assets/topup.jpeg
     - assets/ai.JPG
     - assets/esim.png
+    - assets/airport_flight_tracker_hero.png
+    - assets/airport_connectivity_hub.jpg
+    - assets/airport_kiosk_header.jpg
+    - assets/airport_service_flights.jpg
+    - assets/airport_service_esim.jpg
+    - assets/airport_service_topup.jpg
+    - assets/discover_haiti_banner.jpg
+    - assets/kiosk_saver_citadelle.jpg
+    - assets/kiosk_saver_jacmel.jpg
+    - assets/kiosk_saver_waterfalls.jpg
+    - assets/kiosk_saver_port_au_prince.jpg
     - assets/sogebank.jpg
     - assets/unibank.jpeg
     - assets/3f2aaef6-e72a-486f-9bbe-e85a91286914_Authorized-Agent_M_Image.jpg

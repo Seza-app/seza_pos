@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:seza_pos/config/seza_backend_config.dart';
 import 'package:seza_pos/seza_ai/ai_language.dart';
 import 'package:seza_pos/seza_ai/merchant_chat.dart';
 import 'package:seza_pos/seza_ai/merchant_summary.dart';
@@ -11,7 +12,7 @@ class MerchantAiService {
 
   static const String _proxyBase = String.fromEnvironment(
     'SEZA_AI_PROXY_BASE',
-    defaultValue: 'https://api.seza.cash',
+    defaultValue: SezaBackendConfig.apiBase,
   );
   static const String _proxyPath = String.fromEnvironment(
     'SEZA_AI_PROXY_PATH',

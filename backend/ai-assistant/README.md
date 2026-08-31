@@ -7,10 +7,10 @@ Node.js + Express backend that proxies requests to OpenAI and keeps the API key 
 ```bash
 cd backend/ai-assistant
 npm install
-cp .env.example .env
+cp ../../.env.example ../../.env
 ```
 
-Update `.env` with your `OPENAI_API_KEY` and allowed origins.
+Update the repo root `.env` with your `OPENAI_API_KEY` and allowed origins.
 
 ## Run
 
@@ -18,7 +18,7 @@ Update `.env` with your `OPENAI_API_KEY` and allowed origins.
 npm start
 ```
 
-Server will listen on `PORT` (default `8787`).
+Server will listen on `AI_ASSISTANT_PORT` or `PORT` (default `8787`).
 
 ## Endpoint
 

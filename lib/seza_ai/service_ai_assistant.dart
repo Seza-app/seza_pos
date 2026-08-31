@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:seza_pos/config/seza_backend_config.dart';
 import 'package:seza_pos/seza_ai/ai_language.dart';
 
 enum SezaAiServiceModule {
@@ -140,7 +141,7 @@ class SezaServiceAiAssistant {
 
   static const String _aiBase = String.fromEnvironment(
     'SEZA_AI_BASE_URL',
-    defaultValue: 'https://api.seza.cash',
+    defaultValue: SezaBackendConfig.apiBase,
   );
   static const String _dailySummaryPath = String.fromEnvironment(
     'SEZA_AI_DAILY_SUMMARY_PATH',

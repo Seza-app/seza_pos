@@ -4,12 +4,14 @@ class PosTransferWebViewScreen extends StatefulWidget {
   final String url;
   final String title;
   final String? resellerId;
+  final String serviceKey;
 
   const PosTransferWebViewScreen({
     super.key,
     required this.url,
     required this.title,
     this.resellerId,
+    this.serviceKey = 'transfer',
   });
 
   @override
@@ -32,7 +34,7 @@ class ResellerProfileScreen extends StatefulWidget {
 }
 
 class _ResellerProfileScreenState extends State<ResellerProfileScreen> {
-  final String apiBase = 'https://api.seza.cash';
+  final String apiBase = SezaBackendConfig.apiBase;
 
   final _formKey = GlobalKey<FormState>();
   final _fullName = TextEditingController();
@@ -426,7 +428,7 @@ class _PosTransferWebViewScreenState extends State<PosTransferWebViewScreen> {
         actions: [
           _serviceAiActionButton(
             context,
-            serviceKey: 'transfer',
+            serviceKey: widget.serviceKey,
             resellerId: widget.resellerId,
           ),
         ],
@@ -444,7 +446,7 @@ class _PosTransferWebViewScreenState extends State<PosTransferWebViewScreen> {
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
             child: _serviceAssistantSection(
               context,
-              serviceKey: 'transfer',
+              serviceKey: widget.serviceKey,
               resellerId: widget.resellerId ?? '',
               accentColor: const Color(0xFF10A5FF),
             ),

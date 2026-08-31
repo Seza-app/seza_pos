@@ -660,8 +660,11 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
   void _applySaleStockUpdate(_BoutikSaleRecord sale) {
     final updates = <String, int>{};
     for (final line in sale.lines) {
-      updates.update(line.barcode, (value) => value + line.quantity,
-          ifAbsent: () => line.quantity);
+      updates.update(
+        line.barcode,
+        (value) => value + line.quantity,
+        ifAbsent: () => line.quantity,
+      );
     }
     if (updates.isEmpty) return;
     setState(() {
@@ -2771,6 +2774,8 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
 
   Future<void> _checkout() async {
     if (_isCheckoutProcessing) return;
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
     setState(() => _isCheckoutProcessing = true);
     try {
       if (!_isProfileGateSatisfied) {
@@ -4464,10 +4469,7 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           gradient: const LinearGradient(
-            colors: [
-              Color(0xFFFBBF24),
-              Color(0xFFF97316),
-            ],
+            colors: [Color(0xFFFBBF24), Color(0xFFF97316)],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
@@ -4490,8 +4492,7 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
                 shape: BoxShape.circle,
                 color: Colors.transparent,
                 border: Border.all(
-                  color:
-                      const Color(0xFFFBBF24).withValues(alpha: ringOpacity),
+                  color: const Color(0xFFFBBF24).withValues(alpha: ringOpacity),
                   width: 2,
                 ),
               ),
@@ -4610,41 +4611,12 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
   }
 
   Future<void> _refreshMerchantSummary({bool silent = false}) async {
-    if (_merchantSummaryLoading) return;
-    if (_history.isEmpty) {
-      if (!mounted) return;
-      setState(() {
-        _merchantSummary = null;
-        _merchantSummaryLoading = false;
-      });
-      unawaited(_clearMerchantSummaryFromLocal());
-      return;
-    }
-
-    if (mounted) {
-      setState(() => _merchantSummaryLoading = true);
-    }
-
-    final summary = await _merchantAiService.summarize(
-      _buildMerchantSummarySnapshot(),
-      preferredLanguage: _merchantAiLanguage,
-    );
-
     if (!mounted) return;
     setState(() {
-      _merchantSummary = summary;
+      _merchantSummary = null;
       _merchantSummaryLoading = false;
     });
-    unawaited(_persistMerchantSummaryToLocal());
-
-    if (!silent &&
-        !summary.isAiGenerated &&
-        !_merchantAiService.isConfigured &&
-        mounted) {
-      _showSnack(
-        'AI not configured. Showing local merchant insights until your env is set.',
-      );
-    }
+    unawaited(_clearMerchantSummaryFromLocal());
   }
 
   void _seedAskSezaConversation() {
@@ -4800,10 +4772,10 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
                 sheetActive && mounted && modalContext.mounted;
 
             String assistantStatusText() => _merchantAiText(
-                  en: 'Virtual agent online!',
-                  fr: 'Agent virtuel en service!',
-                  ht: 'Ajan Vityel nan sevis!',
-                );
+              en: 'Virtual agent online!',
+              fr: 'Agent virtuel en service!',
+              ht: 'Ajan Vityel nan sevis!',
+            );
 
             String listeningLabelText() {
               if (isListening) {
@@ -4820,11 +4792,8 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
               );
             }
 
-            String sayPrefixText() => _merchantAiText(
-                  en: 'Say',
-                  fr: 'Dites',
-                  ht: 'Di',
-                );
+            String sayPrefixText() =>
+                _merchantAiText(en: 'Say', fr: 'Dites', ht: 'Di');
 
             String sayExampleText() =>
                 _askSezaSuggestions.isNotEmpty ? _askSezaSuggestions.first : '';
@@ -4915,7 +4884,8 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
                   match = findLocale(locales, 'fr');
                   break;
                 case SezaAiLanguage.ht:
-                  match = findLocale(locales, 'ht') ??
+                  match =
+                      findLocale(locales, 'ht') ??
                       findLocale(locales, 'fr') ??
                       findLocale(locales, 'en');
                   break;
@@ -5029,8 +4999,9 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
               );
             }
 
-            final quickActions =
-                _askSezaSuggestions.take(4).toList(growable: false);
+            final quickActions = _askSezaSuggestions
+                .take(4)
+                .toList(growable: false);
             final sayExample = sayExampleText();
             final statusBody = transcript.trim().isNotEmpty
                 ? transcript.trim()
@@ -5083,8 +5054,9 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
                                 padding: const EdgeInsets.all(3),
                                 child: CircleAvatar(
                                   backgroundColor: const Color(0xFF0F172A),
-                                  backgroundImage:
-                                      const AssetImage(_agentAvatarAsset),
+                                  backgroundImage: const AssetImage(
+                                    _agentAvatarAsset,
+                                  ),
                                 ),
                               ),
                             ),
@@ -5138,8 +5110,11 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
                               setSheetState(() {});
                             }
                             if (speechReady) {
-                              unawaited(resolveSpeechLocale()
-                                  .then((value) => speechLocaleId = value));
+                              unawaited(
+                                resolveSpeechLocale().then(
+                                  (value) => speechLocaleId = value,
+                                ),
+                              );
                             }
                           },
                         ),
@@ -5179,8 +5154,9 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
                                         ),
                                         decoration: BoxDecoration(
                                           color: const Color(0xFF101B37),
-                                          borderRadius:
-                                              BorderRadius.circular(12),
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
                                           border: Border.all(
                                             color: ServiceMenuScreen.stroke,
                                           ),
@@ -5229,9 +5205,20 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
                                         ],
                                       ),
                                       const SizedBox(height: 6),
-                                      _Waveform(
-                                        active: isListening,
-                                        level: soundLevel,
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                        child: LinearProgressIndicator(
+                                          minHeight: 6,
+                                          value: isListening
+                                              ? (soundLevel.clamp(0.0, 1.0))
+                                              : 0,
+                                          backgroundColor: const Color(
+                                            0xFF1E293B,
+                                          ),
+                                          color: const Color(0xFF60A5FA),
+                                        ),
                                       ),
                                       const SizedBox(height: 10),
                                       Text(
@@ -5255,24 +5242,24 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
                                         spacing: 12,
                                         runSpacing: 12,
                                         children: [
-                                          for (var i = 0;
-                                              i < quickActions.length;
-                                              i++)
+                                          for (
+                                            var i = 0;
+                                            i < quickActions.length;
+                                            i++
+                                          )
                                             SizedBox(
                                               width: width,
                                               child: _xsezaQuickActionCard(
                                                 label: quickActions[i],
-                                                icon: _xsezaQuickActionIcons[
-                                                    i %
+                                                icon:
+                                                    _xsezaQuickActionIcons[i %
                                                         _xsezaQuickActionIcons
                                                             .length],
                                                 onTap: _askSezaSending
                                                     ? null
                                                     : () => unawaited(
-                                                          submit(
-                                                            quickActions[i],
-                                                          ),
-                                                        ),
+                                                        submit(quickActions[i]),
+                                                      ),
                                               ),
                                             ),
                                         ],
@@ -5893,15 +5880,6 @@ class _BoutikShopPosScreenState extends State<BoutikShopPosScreen> {
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
         child: ListView(
           children: [
-            _serviceAssistantSection(
-              context,
-              serviceKey: 'boutik',
-              resellerId: widget.resellerId,
-              accentColor: ServiceMenuScreen.moncashOrange,
-            ),
-            const SizedBox(height: 12),
-            _merchantInsightsCard(),
-            const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(

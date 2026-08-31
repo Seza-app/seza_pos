@@ -509,7 +509,7 @@ class _CarnetPlusQrPayload {
 class _CarnetPlusStore {
   final String resellerId;
   final String agentName;
-  static const String _apiBase = 'https://api.seza.cash';
+  static const String _apiBase = SezaBackendConfig.apiBase;
   static const Duration _timeout = Duration(seconds: 20);
 
   const _CarnetPlusStore(this.resellerId, this.agentName);
@@ -3277,6 +3277,8 @@ class _CarnetPlusDepositScreenState extends State<_CarnetPlusDepositScreen> {
 
   Future<void> _submit() async {
     if (_saving) return;
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
 
     final amount = double.tryParse(
       _amountController.text
@@ -3861,6 +3863,8 @@ class _CarnetPlusWithdrawalScreenState
 
   Future<void> _submit() async {
     if (_saving) return;
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
     final account = _selectedAccount;
     if (account == null) {
       _showSnack('Sélectionnez un compte client.');

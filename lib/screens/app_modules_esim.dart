@@ -1,8 +1,8 @@
 part of 'app_modules.dart';
 
 const String _sezaEsimApiBase = String.fromEnvironment(
-  'SEZA_API_BASE_URL',
-  defaultValue: 'https://api.seza.cash',
+  'SEZA_KIOSK_ESIM_API_BASE_URL',
+  defaultValue: SezaBackendConfig.apiBase,
 );
 
 enum _EsimFlowStep { countries, packageDetails, orderDetails }
@@ -1034,6 +1034,10 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
     required String readerId,
     required String paymentIntentId,
   }) async {
+    if (!await requireSezaOsPaymentReady(context)) {
+      throw const _EsimApiException('Merchant readiness blocked this payment.');
+    }
+    if (!mounted) return;
     final resp = await http
         .post(
           _apiUri('/api/esim/airalo/stripe/terminal/process-payment'),
@@ -1889,6 +1893,8 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
 
   Future<void> _submitSelectedPackageOrder() async {
     if (_paymentFlowBusy) return;
+    if (!await requireSezaOsPaymentReady(context)) return;
+    if (!mounted) return;
     final pkg = _selectedPackage;
     if (pkg == null) {
       _showError('Select a package first.');
@@ -2086,7 +2092,9 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
     final fromOrder = (order.totalPriceLabel ?? '').trim();
     if (fromOrder.isNotEmpty) return fromOrder;
     if (pkg.price == null) return pkg.priceLabel;
-    final currency = (pkg.currency ?? order.currency ?? 'USD').trim().toUpperCase();
+    final currency = (pkg.currency ?? order.currency ?? 'USD')
+        .trim()
+        .toUpperCase();
     final total = pkg.price! * quantity;
     return '\$${total.toStringAsFixed(2)} $currency';
   }
@@ -2110,9 +2118,7 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
       'matching_id',
       'code',
     };
-    final wantedConfirmationKeys = <String>{
-      'confirmation_code',
-    };
+    final wantedConfirmationKeys = <String>{'confirmation_code'};
     final wantedDirectInstallKeys = <String>{
       'direct_apple_installation_url',
       'direct_installation_url',
@@ -2150,8 +2156,12 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
       order.simIccid,
       _findNestedStringByKeys(instructions, wantedIccidKeys),
     ]);
-    final payment = paymentMethod == null ? 'n/a' : _paymentMethodLabel(paymentMethod);
-    final status = order.statusLabel.trim().isEmpty ? 'n/a' : order.statusLabel.trim();
+    final payment = paymentMethod == null
+        ? 'n/a'
+        : _paymentMethodLabel(paymentMethod);
+    final status = order.statusLabel.trim().isEmpty
+        ? 'n/a'
+        : order.statusLabel.trim();
     final amountLabel = _esimReceiptAmount(pkg, order, quantity);
     final countryCode = pkg.countryCode.trim().toUpperCase();
     final countryName = _countryNameForCode(countryCode);
@@ -2219,63 +2229,149 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
               pw.Divider(),
               pw.Text(
                 'Package: ${pkg.dataLabel}',
-                style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
+                style: pw.TextStyle(
+                  fontSize: 8,
+                  fontWeight: pw.FontWeight.bold,
+                ),
               ),
-              pw.Text('Validity: ${pkg.validityLabel}', style: const pw.TextStyle(fontSize: 8)),
-              pw.Text('Country: $countryName ($countryCode)', style: const pw.TextStyle(fontSize: 8)),
+              pw.Text(
+                'Validity: ${pkg.validityLabel}',
+                style: const pw.TextStyle(fontSize: 8),
+              ),
+              pw.Text(
+                'Country: $countryName ($countryCode)',
+                style: const pw.TextStyle(fontSize: 8),
+              ),
               pw.Text('Qty: $quantity', style: const pw.TextStyle(fontSize: 8)),
-              pw.Text('Payment: $payment', style: const pw.TextStyle(fontSize: 8)),
+              pw.Text(
+                'Payment: $payment',
+                style: const pw.TextStyle(fontSize: 8),
+              ),
               pw.Text(
                 'Total: $amountLabel',
-                style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
+                style: pw.TextStyle(
+                  fontSize: 8,
+                  fontWeight: pw.FontWeight.bold,
+                ),
               ),
               pw.SizedBox(height: 4),
               pw.Divider(),
               pw.Text(
                 'STATUS: $status',
-                style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+                style: pw.TextStyle(
+                  fontSize: 9,
+                  fontWeight: pw.FontWeight.bold,
+                ),
               ),
               pw.SizedBox(height: 4),
               if ((simIccid ?? '').isNotEmpty) ...[
-                pw.Text('SIM ICCID:', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                pw.Text(_chunkForReceipt(simIccid!), style: const pw.TextStyle(fontSize: 8)),
+                pw.Text(
+                  'SIM ICCID:',
+                  style: pw.TextStyle(
+                    fontSize: 8,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+                pw.Text(
+                  _chunkForReceipt(simIccid!),
+                  style: const pw.TextStyle(fontSize: 8),
+                ),
                 pw.SizedBox(height: 2),
               ],
               if ((lpa ?? '').isNotEmpty) ...[
-                pw.Text('SM-DP+ (LPA):', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                pw.Text(_chunkForReceipt(lpa!), style: const pw.TextStyle(fontSize: 8)),
+                pw.Text(
+                  'SM-DP+ (LPA):',
+                  style: pw.TextStyle(
+                    fontSize: 8,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+                pw.Text(
+                  _chunkForReceipt(lpa!),
+                  style: const pw.TextStyle(fontSize: 8),
+                ),
                 pw.SizedBox(height: 2),
               ],
               if ((activationCode ?? '').isNotEmpty) ...[
-                pw.Text('Matching ID:', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                pw.Text(_chunkForReceipt(activationCode!), style: const pw.TextStyle(fontSize: 8)),
+                pw.Text(
+                  'Matching ID:',
+                  style: pw.TextStyle(
+                    fontSize: 8,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+                pw.Text(
+                  _chunkForReceipt(activationCode!),
+                  style: const pw.TextStyle(fontSize: 8),
+                ),
                 pw.SizedBox(height: 2),
               ],
               if ((confirmationCode ?? '').isNotEmpty) ...[
-                pw.Text('Confirmation Code:', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                pw.Text(_chunkForReceipt(confirmationCode!), style: const pw.TextStyle(fontSize: 8)),
+                pw.Text(
+                  'Confirmation Code:',
+                  style: pw.TextStyle(
+                    fontSize: 8,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+                pw.Text(
+                  _chunkForReceipt(confirmationCode!),
+                  style: const pw.TextStyle(fontSize: 8),
+                ),
                 pw.SizedBox(height: 2),
               ],
               if ((directInstallUrl ?? '').isNotEmpty) ...[
-                pw.Text('Direct Install URL:', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                pw.Text(_chunkForReceipt(directInstallUrl!), style: const pw.TextStyle(fontSize: 7)),
+                pw.Text(
+                  'Direct Install URL:',
+                  style: pw.TextStyle(
+                    fontSize: 8,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+                pw.Text(
+                  _chunkForReceipt(directInstallUrl!),
+                  style: const pw.TextStyle(fontSize: 7),
+                ),
                 pw.SizedBox(height: 2),
               ],
-              if ((qrCodeUrl ?? '').isNotEmpty && !_looksLikeQrImageUrl(qrCodeUrl)) ...[
-                pw.Text('QR Install URL:', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                pw.Text(_chunkForReceipt(qrCodeUrl!), style: const pw.TextStyle(fontSize: 7)),
+              if ((qrCodeUrl ?? '').isNotEmpty &&
+                  !_looksLikeQrImageUrl(qrCodeUrl)) ...[
+                pw.Text(
+                  'QR Install URL:',
+                  style: pw.TextStyle(
+                    fontSize: 8,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+                pw.Text(
+                  _chunkForReceipt(qrCodeUrl!),
+                  style: const pw.TextStyle(fontSize: 7),
+                ),
                 pw.SizedBox(height: 2),
               ],
-              if ((qrCodeUrl ?? '').isNotEmpty && _looksLikeQrImageUrl(qrCodeUrl)) ...[
+              if ((qrCodeUrl ?? '').isNotEmpty &&
+                  _looksLikeQrImageUrl(qrCodeUrl)) ...[
                 pw.Text(
                   'QR URL points to image only.',
-                  style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold),
+                  style: pw.TextStyle(
+                    fontSize: 7,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
                 ),
                 pw.SizedBox(height: 2),
               ],
               if (installGuideKeys.isNotEmpty) ...[
-                pw.Text('Guide Keys:', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                pw.Text(_chunkForReceipt(installGuideKeys), style: const pw.TextStyle(fontSize: 7)),
+                pw.Text(
+                  'Guide Keys:',
+                  style: pw.TextStyle(
+                    fontSize: 8,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+                pw.Text(
+                  _chunkForReceipt(installGuideKeys),
+                  style: const pw.TextStyle(fontSize: 7),
+                ),
                 pw.SizedBox(height: 3),
               ],
               if ((installQrPayload ?? '').isNotEmpty) ...[
@@ -2291,7 +2387,10 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
                 pw.SizedBox(height: 3),
                 pw.Text(
                   'Scan to open install link',
-                  style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
+                  style: pw.TextStyle(
+                    fontSize: 8,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
                 ),
               ],
               pw.SizedBox(height: 6),
@@ -2324,7 +2423,8 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
         paymentMethod: paymentMethod,
         instructions: instructions,
       );
-      final name = 'seza_esim_${order.id.trim().isEmpty ? DateTime.now().millisecondsSinceEpoch : order.id.trim()}.pdf';
+      final name =
+          'seza_esim_${order.id.trim().isEmpty ? DateTime.now().millisecondsSinceEpoch : order.id.trim()}.pdf';
       var printed = false;
 
       try {
@@ -2384,7 +2484,9 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
       }
     } catch (_) {
       if (!mounted) return;
-      _showHint('Could not print receipt, but order/install info is available.');
+      _showHint(
+        'Could not print receipt, but order/install info is available.',
+      );
     }
   }
 
@@ -2397,7 +2499,9 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
 
   _AiraloStorePackage _packageFromHistory(_EsimOrderHistoryItem item) {
     final qty = item.quantity <= 0 ? 1 : item.quantity;
-    final unitPrice = item.fallbackTotal == null ? null : item.fallbackTotal! / qty;
+    final unitPrice = item.fallbackTotal == null
+        ? null
+        : item.fallbackTotal! / qty;
     return _AiraloStorePackage(
       id: (item.order.packageId ?? item.order.id).trim(),
       slug: null,
@@ -4018,7 +4122,11 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
         children: [
           Row(
             children: [
-              const Icon(Icons.history_rounded, color: Color(0xFF7C3AED), size: 18),
+              const Icon(
+                Icons.history_rounded,
+                color: Color(0xFF7C3AED),
+                size: 18,
+              ),
               const SizedBox(width: 7),
               const Expanded(
                 child: Text(
@@ -4026,7 +4134,9 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
                   style: TextStyle(color: ink, fontWeight: FontWeight.w900),
                 ),
               ),
-              _chip('${_orderHistory.length} sale${_orderHistory.length == 1 ? '' : 's'}'),
+              _chip(
+                '${_orderHistory.length} sale${_orderHistory.length == 1 ? '' : 's'}',
+              ),
               if (_orderHistory.isNotEmpty) ...[
                 IconButton(
                   tooltip: 'Clear history',
@@ -4065,7 +4175,11 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
                 : Column(
                     key: ValueKey<int>(_orderHistory.length),
                     children: [
-                      for (var i = 0; i < _orderHistory.length && i < 8; i++) ...[
+                      for (
+                        var i = 0;
+                        i < _orderHistory.length && i < 8;
+                        i++
+                      ) ...[
                         _historyRow(_orderHistory[i]),
                         if (i < _orderHistory.length - 1 && i < 7)
                           const SizedBox(height: 8),
@@ -4171,10 +4285,7 @@ class _SezaEsimAiraloScreenState extends State<SezaEsimAiraloScreen>
       builder: (dialogContext) {
         return AlertDialog(
           backgroundColor: card,
-          title: const Text(
-            'Quitter eSIM ?',
-            style: TextStyle(color: ink),
-          ),
+          title: const Text('Quitter eSIM ?', style: TextStyle(color: ink)),
           content: const Text(
             'Appuyez sur Reject pour revenir à la page Services.',
             style: TextStyle(color: muted),
@@ -4859,7 +4970,8 @@ class _AiraloOrderSummary {
 
   factory _AiraloOrderSummary.fromJson(Map<String, dynamic> raw) {
     return _AiraloOrderSummary(
-      id: (_esimPickString(raw, const <String>['id']) ?? 'unknown-order').trim(),
+      id: (_esimPickString(raw, const <String>['id']) ?? 'unknown-order')
+          .trim(),
       status: _esimPickString(raw, const <String>['status']),
       packageId: _esimPickString(raw, const <String>[
         'packageId',
@@ -4948,7 +5060,8 @@ class _EsimOrderHistoryItem {
       'createdAt',
       'created_at',
     ]);
-    final createdAt = DateTime.tryParse(createdRaw ?? '')?.toLocal() ??
+    final createdAt =
+        DateTime.tryParse(createdRaw ?? '')?.toLocal() ??
         DateTime.fromMillisecondsSinceEpoch(0).toLocal();
     return _EsimOrderHistoryItem(
       order: _AiraloOrderSummary.fromJson(
@@ -4956,13 +5069,16 @@ class _EsimOrderHistoryItem {
       ),
       instructions: _esimAsMap(raw['instructions']),
       packageTitle:
-          _esimPickString(raw, const <String>['packageTitle', 'package_title']) ??
+          _esimPickString(raw, const <String>[
+            'packageTitle',
+            'package_title',
+          ]) ??
           'eSIM Package',
       countryCode:
           (_esimPickString(raw, const <String>[
-                'countryCode',
-                'country_code',
-              ]) ??
+                    'countryCode',
+                    'country_code',
+                  ]) ??
                   '--')
               .trim()
               .toUpperCase(),

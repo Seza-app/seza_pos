@@ -6,15 +6,17 @@ import OpenAI from 'openai';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-dotenv.config();
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const PORT = Number(process.env.PORT || 8787);
+dotenv.config();
+dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+
+const PORT = Number(process.env.AI_ASSISTANT_PORT || process.env.PORT || 8787);
 const MODEL = process.env.OPENAI_MODEL || 'gpt-5-mini';
 const SALES_DATA_FILE = process.env.SALES_DATA_FILE;
 const RESPONSE_FORMAT = (process.env.AI_RESPONSE_FORMAT || 'json_schema')
   .toLowerCase()
   .trim();
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_RECEIPTS_FILE = path.resolve(
   __dirname,
   '../receipts-api/data/electronic_receipts.json',
