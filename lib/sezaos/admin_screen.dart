@@ -67,6 +67,52 @@ Future<void> openProtectedSezaOsAdmin(
   }
 }
 
+/// Named-route entry point. It preserves the same PIN or managed-device gate
+/// used by in-app admin actions, rather than exposing the admin UI directly.
+class SezaOsAdminRoute extends StatefulWidget {
+  const SezaOsAdminRoute({super.key, required this.runtime});
+  final SezaOsRuntime runtime;
+  @override
+  State<SezaOsAdminRoute> createState() => _SezaOsAdminRouteState();
+}
+
+class _SezaOsAdminRouteState extends State<SezaOsAdminRoute> {
+  bool _checking = true;
+  bool _allowed = false;
+  @override
+  void initState() {
+    super.initState();
+    _authorize();
+  }
+
+  Future<void> _authorize() async {
+    await widget.runtime.initialize();
+    if (!mounted) return;
+    var allowed = await widget.runtime.managedDeviceAuthorized();
+    if (!allowed && await widget.runtime.hasAdminPin() && mounted) {
+      allowed = await _verifyPin(context, widget.runtime);
+    }
+    if (mounted) {
+      setState(() {
+        _allowed = allowed;
+        _checking = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_checking) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (_allowed) return SezaOsAdminScreen(runtime: widget.runtime);
+    return Scaffold(
+      appBar: AppBar(title: const Text('SezaOS Admin')),
+      body: const Center(child: Text('Admin access was not authorized.')),
+    );
+  }
+}
+
 Future<bool> _verifyPin(BuildContext context, SezaOsRuntime runtime) async {
   final controller = TextEditingController();
   String? error;

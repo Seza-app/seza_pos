@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'product/product_identity.dart';
 import 'screens/sezarea_consumer_screen.dart';
 import 'screens/airport_kiosk_entry_screen.dart';
-import 'screens/app_modules.dart' show ResellerTrackingService;
+import 'screens/app_modules.dart'
+    show ResellerTrackingService, ServiceMenuScreen;
 import 'sezaos/admin_screen.dart';
 import 'sezaos/runtime.dart';
 import 'screens/login_screen.dart';
@@ -92,6 +93,33 @@ class SezaPosApp extends StatefulWidget {
   State<SezaPosApp> createState() => _SezaPosAppState();
 }
 
+/// Named entry point for the primary merchant dashboard.
+class MainDashboardRoute extends StatelessWidget {
+  const MainDashboardRoute({super.key});
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: AuthSessionStore.load(),
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
+      final session = snapshot.data;
+      if (session == null) return const LoginScreen();
+      return ServiceMenuScreen(
+        resellerId: session.resellerId,
+        agentName: session.agentName,
+        accessCode: session.accessCode,
+        token: session.token,
+        sessionToken: session.sessionToken,
+        canTransfer: session.canTransfer,
+        serviceAccess: session.serviceAccess,
+        walletBalanceHTG: session.walletBalanceHTG,
+      );
+    },
+  );
+}
+
 class _SezaPosAppState extends State<SezaPosApp> {
   final SezaOsRuntime _sezaOs = SezaOsRuntime.instance;
 
@@ -158,7 +186,9 @@ class _SezaPosAppState extends State<SezaPosApp> {
           ),
         ),
       ),
-      initialRoute: '/login',
+      // Flutter web supplies the requested route in the URL fragment. Keep
+      // login as the safe default, but allow the locally hosted dashboard URL.
+      initialRoute: Uri.base.fragment == '/dashboard' ? '/dashboard' : '/login',
       builder: (context, child) => AnimatedBuilder(
         animation: _sezaOs,
         builder: (context, _) => Stack(
@@ -179,6 +209,8 @@ class _SezaPosAppState extends State<SezaPosApp> {
       ),
       routes: {
         '/login': (_) => const LoginScreen(),
+        '/dashboard': (_) => const MainDashboardRoute(),
+        '/sezaos/admin': (_) => SezaOsAdminRoute(runtime: _sezaOs),
         // '/resellerHome' is navigated via MaterialPageRoute with args
         '/resellerHome': (_) => const Placeholder(), // not used directly
       },

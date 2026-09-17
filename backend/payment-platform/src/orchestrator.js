@@ -54,9 +54,16 @@ class PaymentOrchestrator {
       reconciliationAt: null,
       updatedAt: now
     };
-    this.store.saveTransaction(transaction);
-    this.store.saveIdempotency(scope, { transactionId: transaction.id, fingerprint });
-    this.#recordTransition({ transaction, from: null, to: PaymentStatus.CREATED, actor, metadata: { source: normalized.source } });
+    if (typeof this.store.createPaymentAtomically === 'function') {
+      const occurredAt = this.clock().toISOString();
+      const atomic = this.store.createPaymentAtomically(transaction, { id: this.store.newId('ledger'), transactionId: transaction.id, merchantId: transaction.merchantId, terminalId: transaction.terminalId, customerSessionReference: transaction.customerSessionReference, provider: transaction.provider, paymentRail: transaction.paymentRail, currency: transaction.currency, amountMinor: transaction.amountMinor, feeMinor: transaction.feeMinor, netAmountMinor: transaction.netAmountMinor, status: PaymentStatus.CREATED, settlementStatus: transaction.settlementStatus, reconciliationStatus: transaction.reconciliationStatus, idempotencyKey: transaction.idempotencyKey, occurredAt, metadata: { from: null, source: normalized.source } }, fingerprint);
+      if (atomic.fingerprint !== fingerprint) throw new PaymentDomainError('IDEMPOTENCY_CONFLICT', 'Idempotency key was already used with different payment data.', 409);
+      if (atomic.replayed) return { transaction: atomic.transaction, replayed: true };
+    } else {
+      this.store.saveTransaction(transaction);
+      this.store.saveIdempotency(scope, { transactionId: transaction.id, fingerprint });
+    }
+    if (typeof this.store.createPaymentAtomically !== 'function') this.#recordTransition({ transaction, from: null, to: PaymentStatus.CREATED, actor, metadata: { source: normalized.source } });
     return { transaction, replayed: false };
   }
 
@@ -75,6 +82,11 @@ class PaymentOrchestrator {
 
   async authorize(transactionId, { actor = 'system', paymentToken } = {}) {
     let transaction = requireTransaction(this.store, transactionId);
+    // Durable stores alone decide whether an execution attempt may proceed.
+    // A reservation conflict or database rollback throws before any provider call.
+    const reservation = typeof this.store.reservePaymentExecution === 'function'
+      ? this.store.reservePaymentExecution(transaction)
+      : null;
     if (transaction.status === PaymentStatus.CREATED) {
       transaction = this.transition(transaction, PaymentStatus.PAYMENT_INITIATED, { actor });
     }
@@ -83,13 +95,22 @@ class PaymentOrchestrator {
     }
     transaction = this.transition(transaction, PaymentStatus.AUTHORIZATION_PENDING, { actor });
     try {
-      const result = await this.providers.get(transaction.provider).authorize({ transaction, paymentToken });
+      const result = await this.providers.get(transaction.provider).authorize({ transaction, paymentToken, reservationId: reservation?.id || null });
       const next = result.approved ? PaymentStatus.AUTHORIZED : PaymentStatus.DECLINED;
+      if (reservation && typeof this.store.persistPaymentExecutionResult === 'function') {
+        this.store.persistPaymentExecutionResult({
+          reservationId: reservation.id,
+          providerReference: result.providerTransactionId || null,
+          paymentStatus: next,
+          result: providerEvidenceFrom(result) || {}
+        });
+        return requireTransaction(this.store, transaction.id);
+      }
       return this.transition(transaction, next, {
         actor: `provider:${transaction.provider}`,
         providerTransactionId: result.providerTransactionId,
         providerEvidence: providerEvidenceFrom(result),
-        metadata: { reason: result.reason }
+        metadata: { reason: result.reason, reservationId: reservation?.id || null }
       });
     } catch (error) {
       if (error instanceof PaymentDomainError) throw error;
@@ -171,7 +192,7 @@ class PaymentOrchestrator {
     assertNonEmpty(callbackId, 'callbackId');
     const callbackKey = `${provider}:${callbackId}`;
     const transaction = requireTransaction(this.store, transactionId);
-    if (!this.store.markCallbackOnce(callbackKey)) return { transaction, replayed: true };
+    if (!this.store.markCallbackOnce(callbackKey, transactionId)) return { transaction, replayed: true };
     if (transaction.provider !== provider) throw new PaymentDomainError('PROVIDER_MISMATCH', 'Provider does not own this transaction.', 422);
     const target = callbackEventStatus(event);
     const updated = this.transition(transaction, target, { actor, providerTransactionId: payload?.providerTransactionId, metadata: { callbackId } });

@@ -58,8 +58,6 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
   static const Color sheetBorder = Color(0xFFE2E8F0);
   static const Color sheetInk = Color(0xFF0F172A);
 
-  static const String _logoAsset = 'assets/seza_logo.png';
-
   // ✅ “a little bold” everywhere
   static const TextStyle posTitle = TextStyle(
     fontSize: 17,
@@ -5050,26 +5048,10 @@ class _ResellerPOSScreenState extends State<ResellerPOSScreen>
         appBar: AppBar(
           backgroundColor: bg,
           elevation: 0,
-          leading: Padding(
-            padding: const EdgeInsets.only(left: 10),
-            child: Center(
-              child: Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: stroke),
-                ),
-                child: ClipOval(
-                  child: Image.asset(
-                    _logoAsset,
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) =>
-                        const Icon(Icons.storefront, color: Color(0xFF10A5FF)),
-                  ),
-                ),
-              ),
-            ),
+          leading: IconButton(
+            onPressed: _confirmExitToServices,
+            icon: const Icon(Icons.arrow_back_rounded),
+            tooltip: 'Return to services',
           ),
           titleSpacing: 12,
           title: Text(

@@ -29,6 +29,7 @@ import 'package:printing/printing.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:seza_pos/seza_ai/ai_language.dart';
 import 'package:seza_pos/config/seza_backend_config.dart';
+import 'package:seza_pos/payments/h10_test_result.dart';
 import 'package:seza_pos/seza_ai/merchant_ai_service.dart';
 import 'package:seza_pos/seza_ai/merchant_assistant_api.dart';
 import 'package:seza_pos/seza_ai/merchant_chat.dart';

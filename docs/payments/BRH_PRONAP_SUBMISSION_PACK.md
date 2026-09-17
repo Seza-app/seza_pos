@@ -2,12 +2,13 @@
 
 **Purpose:** controlled cover sheet and sending checklist for a discussion with the Banque de la République d'Haïti (BRH), PRONAP, and, where required, a sponsoring financial institution.  
 **Status:** ready for a preliminary information/technical-onboarding discussion. This is **not** a completed regulatory application, a request for production activation, or evidence of PRONAP participation.  
-**Version:** 1.0 — update the date, sender, and legal-entity details before external distribution.
+**Version:** 1.0 — update the date, sender, and legal-entity details before external distribution. The proposed research-dossier posture is Stanley Exime as individual project lead/researcher, pending authorized confirmation; do not silently convert it into a company or regulated-operator submission.
 
 ## Submission control
 
 | Field | Complete before sending |
 | --- | --- |
+| Proposed sender/entity posture | `Stanley Exime — individual project lead/researcher (pending confirmation; no company/FSP/operator role implied)` |
 | Sending legal entity | `[Insert legal entity name]` |
 | Business address / jurisdiction | `[Insert]` |
 | Authorized signatory | `[Insert name, title, email, phone]` |

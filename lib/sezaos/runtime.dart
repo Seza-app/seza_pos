@@ -135,6 +135,21 @@ class SezaOsPlatform {
     } on PlatformException {
       return PlatformReadinessSnapshot.unavailable;
     } on MissingPluginException {
+      // The native readiness channel is implemented by the Android terminal
+      // shell. iOS uses the same authenticated backend provisioning and
+      // encrypted journal checks, but does not have that Android channel.
+      // Do not mark a valid iOS terminal as unsupported purely because the
+      // optional Android bridge is absent.
+      if (Platform.isIOS) {
+        return const PlatformReadinessSnapshot(
+          hardwareAvailable: true,
+          permissionsGranted: true,
+          managedDeviceAuthorized: false,
+          manufacturer: 'Apple',
+          model: 'iOS terminal',
+          installedVersion: '1.0.0',
+        );
+      }
       return PlatformReadinessSnapshot.unavailable;
     }
   }

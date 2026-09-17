@@ -158,6 +158,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('SezaPay'), findsOneWidget);
     expect(find.text('Compte-Entreprise'), findsOneWidget);
+    expect(find.text('CLIENT ANONYME'), findsNothing);
+    expect(find.byKey(const Key('sezarea-home-flip-card')), findsNothing);
   });
 
   test('the shared API configuration remains product-neutral', () {

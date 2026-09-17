@@ -1,0 +1,2 @@
+DROP FUNCTION IF EXISTS execute_h10_mock_topup(UUID, UUID, TEXT, TEXT, TEXT, BIGINT, TEXT);
+DROP TABLE IF EXISTS h10_mock_topup_results;

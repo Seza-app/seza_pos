@@ -48,6 +48,16 @@ class _LoginScreenState extends State<LoginScreen> {
 
   static const String _logoAsset = 'assets/seza_logo.png';
 
+  // A local HTTP endpoint is used only for the isolated developer/POS setup.
+  // Production builds use HTTPS and must never expose a test login shortcut.
+  bool get _isLocalDevelopmentApi => apiBase.startsWith('http://');
+
+  void _fillLocalDevelopmentAccount() {
+    _codeController.text = 'SEZA-LOCAL-ADMIN';
+    _pinController.text = '1234';
+    setState(() => _error = null);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -294,7 +304,10 @@ class _LoginScreenState extends State<LoginScreen> {
     } on TimeoutException {
       setState(() => _error = 'Timeout. Vérifiez Internet / serveur.');
       await FeedbackFX.fail();
-    } catch (_) {
+    } catch (error) {
+      if (_isLocalDevelopmentApi) {
+        debugPrint('Local development login network error for $apiBase: $error');
+      }
       setState(() => _error = 'Erreur réseau.');
       await FeedbackFX.fail();
     } finally {
@@ -561,6 +574,61 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                         const SizedBox(height: 18),
+                        if (_isLocalDevelopmentApi) ...[
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0C1B2F),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: const Color(0xFF10A5FF),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'MODE DÉVELOPPEMENT LOCAL',
+                                  style: TextStyle(
+                                    color: primary,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                const Text(
+                                  'Utilisez uniquement le compte de test local. Aucune donnée de paiement réelle.',
+                                  style: TextStyle(
+                                    color: muted,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Endpoint de test: $apiBase',
+                                  style: const TextStyle(
+                                    color: muted2,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                OutlinedButton.icon(
+                                  onPressed: _loading
+                                      ? null
+                                      : _fillLocalDevelopmentAccount,
+                                  icon: const Icon(Icons.developer_mode),
+                                  label: const Text(
+                                    'Utiliser le compte de test',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                        ],
                         const Text(
                           'Code d’accès',
                           style: TextStyle(
@@ -661,6 +729,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             onTap: _loading ? null : _login,
                             borderRadius: BorderRadius.circular(999),
                             child: Container(
+                              width: double.infinity,
                               height: 56,
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(999),
@@ -676,43 +745,38 @@ class _LoginScreenState extends State<LoginScreen> {
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 16,
                               ),
-                              child: Center(
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (_loading)
-                                      const SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: Colors.white,
-                                        ),
-                                      )
-                                    else
-                                      const Icon(
-                                        Icons.lock_open,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (_loading)
+                                    const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
                                         color: Colors.white,
-                                        size: 20,
                                       ),
-                                    const SizedBox(width: 10),
-                                    Flexible(
-                                      child: FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        child: Text(
-                                          _loading
-                                              ? 'Connexion…'
-                                              : 'Se connecter',
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.w800,
-                                            fontSize: 18,
-                                          ),
-                                        ),
+                                    )
+                                  else
+                                    const Icon(
+                                      Icons.lock_open,
+                                      color: Colors.white,
+                                      size: 20,
+                                    ),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      _loading ? 'Connexion…' : 'Se connecter',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 18,
                                       ),
                                     ),
-                                  ],
-                                ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),

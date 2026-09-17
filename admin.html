@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>SezaCash – Admin</title>
+  <title>SezaPay Operations Admin</title>
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate, max-age=0" />
   <meta http-equiv="Pragma" content="no-cache" />
@@ -892,7 +892,7 @@
       <div class="brand">
         <div class="logo"></div>
         <div>
-          <h1>SezaCash – Admin</h1>
+          <h1>SezaPay Operations</h1>
           <small id="envLine">Loading…</small>
         </div>
 
@@ -927,19 +927,16 @@
 
     <div class="tabs" id="tabs" style="display:flex; gap:10px; flex-wrap:wrap; margin-top:14px;">
       <div class="tab active" data-tab="dashboard" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">Dashboard</div>
-      <div class="tab" data-tab="providers" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">Providers</div>
       <div class="tab" data-tab="resellers" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">Resellers</div>
       <div class="tab" data-tab="tracker" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">Reseller Tracker</div>
       <div class="tab" data-tab="topup" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">Send Topup</div>
       <div class="tab" data-tab="deposits" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">MonCash Deposits</div>
       <div class="tab" data-tab="topups" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">Topups History</div>
       <div class="tab" data-tab="esim" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">eSIM Transactions</div>
-      <div class="tab" data-tab="airalo" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">Airalo</div>
       <div class="tab" data-tab="remittance" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">Remittance</div>
       <div class="tab" data-tab="services" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">Services</div>
       <div class="tab" data-tab="boutik" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">Boutik Catalog</div>
       <div class="tab" data-tab="profit" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">Profit Report</div>
-      <div class="tab" data-tab="tools" style="padding:10px 12px;border-radius:999px;border:1px solid rgba(31,41,55,.8);background:rgba(2,6,23,.35);cursor:pointer;font-weight:900;">Tools</div>
     </div>
 
     <!-- DASHBOARD -->
@@ -949,6 +946,7 @@
           <div>
             <h2>Overview</h2>
             <span class="sub" id="overviewSub">—</span>
+            <div class="small muted" style="margin-top:4px;">SezaPay merchant operations only. Sezarea consumer and Airport Kiosk remain separate client products.</div>
           </div>
           <div class="row" style="justify-content:flex-end;">
             <span class="badge"><span class="dot" id="dotApi"></span><span id="apiStatus">API: —</span></span>
@@ -986,32 +984,6 @@
 
           <div class="row">
             <div class="field">
-              <label>Reloadly Balance</label>
-              <div class="mono" id="reloadlyBalance">—</div>
-              <div class="small muted" id="reloadlyBalanceErr"></div>
-              <div class="small muted" id="reloadlyProfitLine">Reloadly Profit: —</div>
-            </div>
-
-            <div class="field">
-              <label>Ding Balance</label>
-              <div class="mono" id="dingBalance">—</div>
-              <div class="small muted" id="dingBalanceErr"></div>
-              <div class="small muted" id="dingProfitLine">Ding Profit: —</div>
-            </div>
-
-            <div class="field clickable" id="airaloBalanceCard" role="button" tabindex="0" title="Open Airalo tab">
-              <label>Airalo Balance</label>
-              <div class="mono" id="airaloBalance">—</div>
-              <div class="small muted" id="airaloBalanceErr"></div>
-              <div class="small muted" id="airaloBalanceHint">Airalo: —</div>
-            </div>
-
-            <div class="field">
-              <label>Providers (effective)</label>
-              <div class="mono" id="providersEffective">—</div>
-              <div class="small muted" id="providersModeHint"></div>
-            </div>
-            <div class="field">
               <label>Quick Actions</label>
               <div class="actions">
                 <button class="btn ghost" id="btnLoadResellers">Resellers</button>
@@ -1019,7 +991,7 @@
                 <button class="btn ghost" id="btnLoadTopups">Topups</button>
                 <button class="btn ghost" id="btnOpenTracker">Tracker</button>
                 <button class="btn ghost" id="btnLoadEsimTx">eSIM</button>
-                <button class="btn ghost" id="btnLoadAiralo">Airalo</button>
+                <button class="btn ghost" id="btnLoadAiralo">eSIM Transactions</button>
               </div>
             </div>
           </div>
@@ -2977,8 +2949,15 @@ async function apiDelete(path, body){
   return apiRequest("DELETE", path, body && Object.keys(body).length ? body : undefined);
 }
 
+/* Product-facing merchant administration only. Provider diagnostics remain backend-only. */
+const PRODUCT_ADMIN_TABS = new Set([
+  "dashboard", "resellers", "tracker", "topup", "deposits", "topups",
+  "esim", "remittance", "services", "boutik", "profit"
+]);
+
 /* Tabs */
 function showTab(name){
+  if (!PRODUCT_ADMIN_TABS.has(name)) name = "dashboard";
   for (const el of document.querySelectorAll("[id^='tab-']")) el.style.display = "none";
   const tabEl = $("tab-" + name);
   if (tabEl) tabEl.style.display = "";
@@ -2998,9 +2977,6 @@ $("tabs").addEventListener("click", (e) => {
   }
   if (tab === "esim"){
     loadEsimTransactions().catch((err) => toast("eSIM load failed", err.message));
-  }
-  if (tab === "airalo"){
-    loadAiraloPanel().catch((err) => toast("Airalo load failed", err.message));
   }
   if (tab === "tracker"){
     loadTrackerData().catch((err) => toast("Tracker load failed", err.message));
@@ -3081,38 +3057,6 @@ async function loadOverview(){
   $("kProfit7d").textContent = fmtMoneyUSD(p7);
   $("kProfit24h").textContent = `24h: ${fmtMoneyUSD(p24)} (R:${fmtMoneyUSD(o.providerProfit?.reloadly?.p24h)} D:${fmtMoneyUSD(o.providerProfit?.ding?.p24h)})`;
 
-  const rb = o.reloadlyBalance;
-  if (rb && (rb.balance != null)){
-    $("reloadlyBalance").textContent = `${fmtN(rb.balance)} ${rb.currencyCode || "USD"}`;
-    $("reloadlyBalanceErr").textContent = "";
-  } else {
-    $("reloadlyBalance").textContent = "—";
-    $("reloadlyBalanceErr").textContent = o.reloadlyBalanceError ? ("Error: " + o.reloadlyBalanceError) : "";
-  }
-
-  const r7 = Number(o.providerProfit?.reloadly?.p7d || 0);
-  const r24 = Number(o.providerProfit?.reloadly?.p24h || 0);
-  $("reloadlyProfitLine").textContent = `Reloadly Profit: 7d ${fmtMoneyUSD(r7)} • 24h ${fmtMoneyUSD(r24)}`;
-
-  const d7 = Number(o.providerProfit?.ding?.p7d || 0);
-  const d24 = Number(o.providerProfit?.ding?.p24h || 0);
-  $("dingProfitLine").textContent = `Ding Profit: 7d ${fmtMoneyUSD(d7)} • 24h ${fmtMoneyUSD(d24)}`;
-
-  const ab = o.airaloBalance;
-  if (ab && (ab.balance != null)) {
-    $("airaloBalance").textContent = `${fmtN(ab.balance)} ${ab.currencyCode || "USD"}`;
-    $("airaloBalanceErr").textContent = "";
-    $("airaloBalanceHint").textContent = `Airalo endpoint: ${ab.endpoint || "—"}`;
-  } else {
-    $("airaloBalance").textContent = "—";
-    $("airaloBalanceErr").textContent = o.airaloBalanceError ? ("Error: " + o.airaloBalanceError) : "";
-    $("airaloBalanceHint").textContent = `Airalo: ${state.health?.airaloConfigured ? "configured" : "not configured"}`;
-  }
-
-  $("providersEffective").textContent =
-    `${o.providers?.providerMode || "—"} • reloadly=${!!o.providers?.reloadlyEnabled} • ding=${!!o.providers?.dingEnabled}`;
-  $("providersModeHint").textContent =
-    `Configured: reloadly=${!!o.providers?.reloadlyConfigured} ding=${!!o.providers?.dingConfigured}`;
   if ($("airaloTabConn")) renderAiraloSummary();
   return o;
 }
@@ -4914,7 +4858,6 @@ $("depositsTbody").addEventListener("click", async (e) => {
       await loadDeposits();
       await loadResellers();
       await loadOverview();
-      await loadDingBalance();
       $("depositDetails").textContent = JSON.stringify(out, null, 2);
     }
     if (act === "reject"){
@@ -4925,7 +4868,6 @@ $("depositsTbody").addEventListener("click", async (e) => {
 
       toast("Deposit rejected", `removed id=${id}`);
       await loadOverview();
-      await loadDingBalance();
       $("depositDetails").textContent = JSON.stringify(out, null, 2);
     }
     if (act === "delete"){
@@ -6078,19 +6020,12 @@ async function toolMoncashPayoutVerify(){
   return out;
 }
 
-async function openAiraloTab(){
-  showTab("airalo");
-  await loadAiraloPanel();
-}
-
 /* Buttons */
-$("btnHealth").onclick = async () => { await loadHealth(); await loadDingBalance(); toast("Health", "OK"); };
+$("btnHealth").onclick = async () => { await loadHealth(); toast("Health", "OK"); };
 $("btnRefreshAll").onclick = async () => {
   try{
     await loadHealth();
     await loadOverview();
-    await loadDingBalance();
-    await loadProviders();
     await loadResellers();
     await loadBoutikPanel();
     await loadMoncashAccountsList();
@@ -6099,7 +6034,6 @@ $("btnRefreshAll").onclick = async () => {
     await loadRemittances();
     await loadTopups();
     await loadEsimTransactions();
-    await loadAiraloTransactions();
     await loadProfit();
     await loadServices();
     toast("Refreshed", "All data updated");
@@ -6113,7 +6047,7 @@ $("btnLoadDeposits").onclick = async () => { showTab("deposits"); await loadDepo
 $("btnLoadTopups").onclick = async () => { showTab("topups"); await loadTopups(); };
 if ($("btnOpenTracker")) $("btnOpenTracker").onclick = async () => { showTab("tracker"); await loadTrackerData(); };
 if ($("btnLoadEsimTx")) $("btnLoadEsimTx").onclick = async () => { showTab("esim"); await loadEsimTransactions(); };
-if ($("btnLoadAiralo")) $("btnLoadAiralo").onclick = openAiraloTab;
+if ($("btnLoadAiralo")) $("btnLoadAiralo").onclick = async () => { showTab("esim"); await loadEsimTransactions(); };
 if ($("btnTrackerLoad")) $("btnTrackerLoad").onclick = async () => {
   try{
     await renderTracker({ forceServer: true });
@@ -6150,15 +6084,6 @@ if ($("trackerLimit")) $("trackerLimit").addEventListener("change", async () => 
     toast("Tracker load failed", err.message);
   }
 });
-if ($("airaloBalanceCard")) {
-  $("airaloBalanceCard").onclick = openAiraloTab;
-  $("airaloBalanceCard").addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" && e.key !== " ") return;
-    e.preventDefault();
-    openAiraloTab();
-  });
-}
-
 $("btnProvidersReload").onclick = loadProviders;
 $("btnProvidersSave").onclick = saveProviders;
 if ($("btnMcAccReloadList")) $("btnMcAccReloadList").onclick = loadMoncashAccountsList;
@@ -6468,8 +6393,6 @@ if ($("btnMoncashPayoutVerify")) $("btnMoncashPayoutVerify").onclick = async () 
     try{
       await loadHealth();
       await loadOverview();
-      await loadDingBalance();
-      await loadProviders();
       await loadResellers();
       await loadMoncashAccountsList();
       await loadCashouts();

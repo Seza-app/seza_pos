@@ -38,6 +38,9 @@ class ServiceMenuScreen extends StatelessWidget {
     return true;
   }
 
+  bool get _h10MockTopupEnabled =>
+      !kReleaseMode && SezaBackendConfig.h10MockTopupEnabled;
+
   Future<void> _logout(BuildContext context) async {
     final shouldLogout = await showDialog<bool>(
       context: context,
@@ -183,7 +186,127 @@ class ServiceMenuScreen extends StatelessWidget {
           message: 'PayPal sera disponible bientôt.',
         );
         break;
+      case _AddMoneyGateway.h10MockTopup:
+        if (!_h10MockTopupEnabled) return;
+        final input = await _showH10MockTopupControls(context);
+        if (input == null || !context.mounted) return;
+        final response = await http.post(
+          Uri.parse('${SezaBackendConfig.apiBase}/test/h10/mock-topup'),
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode(input),
+        );
+        if (!context.mounted) return;
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        if (data['ok'] != true) {
+          _showSnack(
+            context,
+            'H10_MOCK_TOPUP refusé: ${data['error'] ?? 'erreur'}',
+          );
+          return;
+        }
+        await _showH10MockTopupResult(
+          context,
+          H10TestResult.fromResponse(
+            data,
+            requestedIdempotencyKey: input['idempotencyKey'] as String,
+          ),
+        );
+        break;
     }
+  }
+
+  Future<void> _showH10MockTopupResult(
+    BuildContext context,
+    H10TestResult result,
+  ) {
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(result.title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('TEST-ONLY — no provider or settlement rail'),
+            const SizedBox(height: 12),
+            Text('Transaction ID: ${result.transactionId}'),
+            Text('Idempotency key: ${result.idempotencyKey}'),
+            Text('Durable state: ${result.finalStatus}'),
+            Text('Execution: ${result.resultLabel}'),
+            if (result.replayed) ...[
+              const SizedBox(height: 8),
+              const Text(
+                'Original durable result returned; no new execution occurred.',
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>?> _showH10MockTopupControls(
+    BuildContext context,
+  ) async {
+    final keyController = TextEditingController(
+      text: 'h10-${DateTime.now().microsecondsSinceEpoch}',
+    );
+    var scenario = 'SUCCESS';
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('H10_MOCK_TOPUP — TEST_ONLY'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                value: scenario,
+                decoration: const InputDecoration(labelText: 'Scenario'),
+                items: const [
+                  DropdownMenuItem(value: 'SUCCESS', child: Text('SUCCESS')),
+                  DropdownMenuItem(
+                    value: 'SIMULATED_ERROR',
+                    child: Text('SIMULATED_ERROR'),
+                  ),
+                ],
+                onChanged: (value) => setDialogState(() => scenario = value!),
+              ),
+              TextField(
+                controller: keyController,
+                decoration: const InputDecoration(labelText: 'Idempotency key'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final key = keyController.text.trim();
+                if (key.isEmpty) return;
+                Navigator.pop(dialogContext, {
+                  'idempotencyKey': key,
+                  'amountMinor': 100,
+                  'currency': 'HTG',
+                  'scenario': scenario,
+                });
+              },
+              child: const Text('Run test'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _openMonCashAddMoneyOptions(BuildContext context) async {
@@ -477,6 +600,17 @@ class ServiceMenuScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 12),
+                  if (_h10MockTopupEnabled) ...[
+                    option(
+                      _AddMoneyGateway.h10MockTopup,
+                      title: 'H10_MOCK_TOPUP',
+                      subtitle: 'TEST_ONLY — aucun fournisseur ni règlement',
+                      icon: Icons.science_outlined,
+                      color: const Color(0xFF22C55E),
+                      badgeText: 'TEST',
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   option(
                     _AddMoneyGateway.moncash,
                     title: 'MonCash',
@@ -886,6 +1020,7 @@ class ServiceMenuScreen extends StatelessWidget {
     final picked = await showModalBottomSheet<_ServiceItem>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: card,
       barrierColor: Colors.black.withValues(alpha: 0.66),
       shape: const RoundedRectangleBorder(
@@ -904,7 +1039,11 @@ class ServiceMenuScreen extends StatelessWidget {
                   }).toList();
 
             return SafeArea(
-              top: false,
+              // The sheet can grow to full height; keep its header below the
+              // iPhone status area/Dynamic Island so the return button stays
+              // visible and tappable.
+              top: true,
+              bottom: false,
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
                   14,
@@ -916,13 +1055,25 @@ class ServiceMenuScreen extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Recherche rapide',
-                      style: TextStyle(
-                        color: ink,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 18,
-                      ),
+                    Row(
+                      children: [
+                        IconButton(
+                          onPressed: () => Navigator.pop(sheetContext),
+                          icon: const Icon(Icons.arrow_back_rounded),
+                          color: ink,
+                          tooltip: 'Return to services',
+                        ),
+                        const Expanded(
+                          child: Text(
+                            'Recherche rapide',
+                            style: TextStyle(
+                              color: ink,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 18,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 8),
                     TextField(
@@ -1089,6 +1240,10 @@ class ServiceMenuScreen extends StatelessWidget {
         );
       },
     );
+    // The modal future completes as its reverse animation starts. Disposing
+    // immediately leaves the still-rendering TextField with a dead
+    // controller, which triggers a widget exception and layout cascade.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
     searchController.dispose();
 
     if (!context.mounted || picked == null) return;
@@ -1101,6 +1256,11 @@ class ServiceMenuScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The H10 is 720 physical pixels wide (360dp). Keeping the account name
+    // and five action icons in its app bar creates a RenderFlex overflow.
+    // Preserve the primary search action and place the secondary actions in a
+    // compact overflow menu on POS-sized displays.
+    final compactPosLayout = MediaQuery.sizeOf(context).width < 600;
     final services = <_ServiceItem>[
       _ServiceItem(
         serviceKey: 'moncash',
@@ -1234,49 +1394,99 @@ class ServiceMenuScreen extends StatelessWidget {
         appBar: AppBar(
           backgroundColor: bg,
           elevation: 0,
-          title: const Text(
-            'Services',
-            style: TextStyle(color: moncashOrange, fontWeight: FontWeight.w900),
+          title: Text(
+            compactPosLayout
+                ? (agentName.isEmpty ? resellerId : agentName)
+                : 'Services',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: moncashOrange,
+              fontWeight: FontWeight.w900,
+            ),
           ),
           actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: 14),
-              child: Center(
-                child: Text(
-                  agentName.isEmpty ? resellerId : agentName,
-                  style: const TextStyle(
-                    color: muted,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.2,
+            if (!compactPosLayout)
+              Padding(
+                padding: const EdgeInsets.only(right: 14),
+                child: Center(
+                  child: Text(
+                    agentName.isEmpty ? resellerId : agentName,
+                    style: const TextStyle(
+                      color: muted,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.2,
+                    ),
                   ),
                 ),
               ),
-            ),
-            IconButton(
-              tooltip: 'Modifier profil',
-              onPressed: () => _openProfile(context),
-              icon: const Icon(Icons.person_add_alt_1_rounded),
-            ),
             IconButton(
               tooltip: 'Recherche rapide',
               onPressed: () => _openServiceFinder(context, services),
               icon: const Icon(Icons.search_rounded),
             ),
-            _serviceAiActionButton(
-              context,
-              serviceKey: 'services',
-              resellerId: resellerId,
-            ),
-            IconButton(
-              tooltip: 'SezaOS Admin',
-              onPressed: () => openProtectedSezaOsAdmin(context),
-              icon: const Icon(Icons.admin_panel_settings_outlined),
-            ),
-            IconButton(
-              tooltip: 'Déconnexion',
-              onPressed: () => _logout(context),
-              icon: const Icon(Icons.logout_rounded),
-            ),
+            if (compactPosLayout)
+              PopupMenuButton<String>(
+                tooltip: 'Plus d’actions',
+                onSelected: (action) {
+                  switch (action) {
+                    case 'profile':
+                      _openProfile(context);
+                      break;
+                    case 'admin':
+                      openProtectedSezaOsAdmin(context);
+                      break;
+                    case 'logout':
+                      _logout(context);
+                      break;
+                  }
+                },
+                itemBuilder: (menuContext) => const [
+                  PopupMenuItem(
+                    value: 'profile',
+                    child: ListTile(
+                      leading: Icon(Icons.person_add_alt_1_rounded),
+                      title: Text('Modifier profil'),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'admin',
+                    child: ListTile(
+                      leading: Icon(Icons.admin_panel_settings_outlined),
+                      title: Text('SezaOS Admin'),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'logout',
+                    child: ListTile(
+                      leading: Icon(Icons.logout_rounded),
+                      title: Text('Déconnexion'),
+                    ),
+                  ),
+                ],
+              )
+            else ...[
+              IconButton(
+                tooltip: 'Modifier profil',
+                onPressed: () => _openProfile(context),
+                icon: const Icon(Icons.person_add_alt_1_rounded),
+              ),
+              _serviceAiActionButton(
+                context,
+                serviceKey: 'services',
+                resellerId: resellerId,
+              ),
+              IconButton(
+                tooltip: 'SezaOS Admin',
+                onPressed: () => openProtectedSezaOsAdmin(context),
+                icon: const Icon(Icons.admin_panel_settings_outlined),
+              ),
+              IconButton(
+                tooltip: 'Déconnexion',
+                onPressed: () => _logout(context),
+                icon: const Icon(Icons.logout_rounded),
+              ),
+            ],
           ],
         ),
         body: Padding(
@@ -1883,7 +2093,14 @@ class WalletMonitorSummary {
   }
 }
 
-enum _AddMoneyGateway { moncash, natcash, stripe, applePay, paypal }
+enum _AddMoneyGateway {
+  h10MockTopup,
+  moncash,
+  natcash,
+  stripe,
+  applePay,
+  paypal,
+}
 
 enum _MonCashAddMoneyAction { openApp, manualCashout }
 

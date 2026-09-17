@@ -46,6 +46,13 @@ class ExternalWalletAppLauncher {
   static Stream<WalletNotificationEvent>? _stream;
 
   static Stream<WalletNotificationEvent> get notificationEvents {
+    // Notification monitoring is an Android POS capability. Returning an
+    // empty stream elsewhere prevents iOS/web from trying to activate the
+    // Android EventChannel and surfacing a MissingPluginException widget
+    // error during dashboard startup.
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      return const Stream<WalletNotificationEvent>.empty();
+    }
     _stream ??= _events.receiveBroadcastStream().map((event) {
       if (event is Map) return WalletNotificationEvent.fromMap(event);
       return WalletNotificationEvent.fromMap(const <String, dynamic>{});

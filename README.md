@@ -37,6 +37,7 @@ SezaPay merchant POS:
 
 ```bash
 flutter run --dart-define=SEZA_PRODUCT=sezapay
+./tool/build_android_sezapay_pos.sh
 ```
 
 Web/PWA product builds:
@@ -44,6 +45,7 @@ Web/PWA product builds:
 ```bash
 ./tool/build_web_product.sh sezapay
 ./tool/build_web_product.sh sezarea
+./tool/build_web_product.sh airport-kiosk
 ```
 
 Receipts API:

@@ -8,6 +8,9 @@ const { InMemoryPaymentStore } = require('../src/store');
 const { PaymentRail, PaymentProviderAdapter, PronapRail, ProviderRegistry } = require('../src/providers');
 const { CardProgramAdapter, PendingCardProgramAdapter, CardProgramRegistry } = require('../src/cards');
 const { reconcile, ReconciliationStatus } = require('../src/reconciliation');
+const { Roles, Permissions, authorize, requirePermission, requireDifferentApprover } = require('../src/access');
+const { CaseStatus, disclosure, createCase, transitionCase } = require('../src/consumer');
+const { Decision, assess } = require('../src/risk');
 
 class TestProvider extends PaymentProviderAdapter {
   constructor() { super({ id: 'test-authorized-provider', displayName: 'Test authorized provider', integrationStatus: 'TEST_ONLY' }); }
@@ -181,4 +184,32 @@ test('reconciliation compares ledger, provider, and bank records independently w
   assert.deepEqual(results.map((row) => row.status), [ReconciliationStatus.MATCHED, ReconciliationStatus.AMOUNT_MISMATCH, ReconciliationStatus.DUPLICATE, ReconciliationStatus.MANUAL_REVIEW, ReconciliationStatus.MISSING_LEDGER]);
   assert.equal(results[1].trace.ledgerEntryId, 'l2');
   assert.deepEqual(results[0].trace.bankRecordIds, ['bk1']);
+});
+
+test('deny-by-default RBAC prevents privilege escalation and enforces maker-checker approval', () => {
+  const customer = { subject: 'customer-1', roles: [Roles.CUSTOMER], merchantIds: ['merchant-1'] };
+  assert.equal(authorize(customer, Permissions.PAYMENT_CREATE, { merchantId: 'merchant-1' }), true);
+  assert.equal(authorize(customer, Permissions.REFUND_APPROVE, { merchantId: 'merchant-1' }), false);
+  assert.equal(authorize(customer, Permissions.PAYMENT_CREATE, { merchantId: 'merchant-2' }), false);
+  assert.throws(() => requirePermission(customer, Permissions.CONFIGURE), /Forbidden/);
+  assert.throws(() => requireDifferentApprover('ops-1', 'ops-1'), /Maker-checker/);
+  assert.doesNotThrow(() => requireDifferentApprover('ops-1', 'finance-1'));
+});
+
+test('consumer disclosures and complaint/dispute cases are referenceable and retain ordered events', () => {
+  const shown = disclosure({ amountMinor: 1000, feeMinor: 25, currency: 'HTG', termsVersion: '2026-09-08' });
+  assert.equal(shown.totalMinor, 1025);
+  const opened = createCase({ id: 'case-1', kind: 'COMPLAINT', customerReference: 'customer-1', transactionId: 'pay-1', summary: 'Duplicate debit', actor: 'customer-1', now: '2026-09-08T00:00:00Z' });
+  assert.match(opened.reference, /^SZ-COM-case-1$/);
+  const acknowledged = transitionCase(opened, CaseStatus.ACKNOWLEDGED, { actor: 'support-1', now: '2026-09-08T00:01:00Z' });
+  const investigating = transitionCase(acknowledged, CaseStatus.INVESTIGATING, { actor: 'support-1' });
+  assert.equal(investigating.events.length, 3);
+  assert.throws(() => transitionCase(opened, CaseStatus.RESOLVED, { actor: 'support-1' }), /Case transition/);
+});
+
+test('risk decisions are deterministic and produce auditable reasons', () => {
+  const result = assess({ transaction: { amountMinor: 2000, customerReference: 'customer-1' }, recent: [{ customerReference: 'customer-1', status: 'FAILED' }], deviceKnown: false, limits: { perTransactionMinor: 5000, velocityCount: 2, failureCount: 1 } });
+  assert.equal(result.decision, Decision.REVIEW);
+  assert.deepEqual(result.events, ['UNKNOWN_DEVICE', 'REPEATED_FAILURES']);
+  assert.equal(assess({ transaction: { amountMinor: 6000 }, limits: { perTransactionMinor: 5000 } }).decision, Decision.DECLINE);
 });

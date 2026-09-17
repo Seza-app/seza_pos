@@ -14,4 +14,10 @@ abstract final class SezaBackendConfig {
       ),
     ),
   );
+
+  /// Compiled out unless a local/test build explicitly opts in.
+  static const bool h10MockTopupEnabled = bool.fromEnvironment(
+    'SEZA_ENABLE_H10_MOCK_TOPUP',
+    defaultValue: false,
+  );
 }

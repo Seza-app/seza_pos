@@ -25,10 +25,6 @@ def flutter_root
 end
 
 require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
-require File.expand_path(
-  '.symlinks/plugins/google_mlkit_commons/ios/scripts/apple_silicon_simulator',
-  __dir__,
-)
 
 flutter_ios_podfile_setup
 
@@ -36,6 +32,12 @@ target 'Runner' do
   use_frameworks!
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+  # `flutter_install_all_ios_pods` creates the plugin symlinks. Load this
+  # helper afterwards so a clean Pods directory can be installed successfully.
+  require File.expand_path(
+    '.symlinks/plugins/google_mlkit_commons/ios/scripts/apple_silicon_simulator',
+    __dir__,
+  )
   target 'RunnerTests' do
     inherit! :search_paths
   end
